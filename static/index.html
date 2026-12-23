@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ograph.blog — OpenGraph Card Manager</title>
+    <link rel="stylesheet" href="/static/css/base-tokens.css" />
+    <link rel="stylesheet" href="/static/css/layout.css" />
+    <link rel="stylesheet" href="/static/css/components.css" />
+    <link rel="stylesheet" href="/static/css/utilities.css" />
+  </head>
+  <body x-data="appShell" x-cloak>
+    <section id="landing-view" class="landing-shell" x-show="isLanding">
+      <div class="landing-card stack-4">
+        <h1>ograph.blog</h1>
+        <p>Manage OpenGraph preview cards, reusable artwork, and linked PDFs.</p>
+        <p class="helper-text">Sign in with your Google account to continue.</p>
+        <div id="gis-signin-container" class="gis-container"></div>
+        <p class="helper-text">Access is restricted to allowlisted Google accounts.</p>
+        <div class="alert alert-warning" role="alert" x-show="hasAuthAlert" x-text="authAlert"></div>
+        <button
+          type="button"
+          class="button"
+          x-show="hasAuthAlert"
+          x-on:click="retrySignIn"
+        >
+          Retry sign-in
+        </button>
+        <div class="text-muted" role="status" aria-live="polite" x-show="hasAuthStatus" x-text="authStatus"></div>
+      </div>
+    </section>
+
+    <div id="app-shell" x-show="isAuthenticated">
+      <header class="app-header">
+        <a class="brand" href="#/cards" x-on:click="closeDrawer">ograph.blog</a>
+        <nav class="primary-nav" aria-label="Primary">
+          <a class="nav-link" href="#/cards" x-bind:data-active="navCardsActive" x-on:click="closeDrawer">Cards</a>
+          <a class="nav-link" href="#/card-art" x-bind:data-active="navCardArtActive" x-on:click="closeDrawer">Card Art</a>
+          <a class="nav-link" href="#/staging" x-bind:data-active="navStagingActive" x-on:click="closeDrawer">PDF Staging</a>
+          <a class="nav-link" href="#/account" x-bind:data-active="navAccountActive" x-on:click="closeDrawer">Account</a>
+        </nav>
+        <div class="header-actions">
+          <span class="identity-chip identity-desktop" x-text="identityDesktop"></span>
+          <span class="identity-chip identity-mobile" x-text="identityMobile"></span>
+          <button
+            type="button"
+            class="button"
+            x-on:click="signOut"
+            x-bind:disabled="busy"
+          >
+            Sign out
+          </button>
+          <button
+            id="nav-toggle"
+            type="button"
+            class="button nav-toggle"
+            aria-controls="mobile-drawer"
+            aria-label="Toggle navigation menu"
+            x-bind:aria-expanded="drawerExpanded"
+            x-on:click="toggleDrawer"
+          >
+            Menu
+          </button>
+        </div>
+      </header>
+
+      <nav
+        id="mobile-drawer"
+        class="mobile-drawer stack-2"
+        aria-label="Mobile navigation"
+        x-show="drawerOpen"
+        x-on:keydown.escape="dismissDrawer"
+      >
+        <a class="nav-link" href="#/cards" x-on:click="closeDrawer">Cards</a>
+        <a class="nav-link" href="#/card-art" x-on:click="closeDrawer">Card Art</a>
+        <a class="nav-link" href="#/staging" x-on:click="closeDrawer">PDF Staging</a>
+        <a class="nav-link" href="#/account" x-on:click="closeDrawer">Account</a>
+      </nav>
+
+      <main class="page">
+        <div class="alert alert-error" role="alert" x-show="hasAuthAlert" x-text="authAlert"></div>
+        <div class="text-muted" role="status" aria-live="polite" x-show="hasAuthStatus" x-text="authStatus"></div>
+
+        <section id="cards-view" x-show="routeIsCards">
+          <h2>Cards</h2>
+          <div class="card-panel">
+            <p class="text-muted">Card listing and creation will be available in a later milestone.</p>
+          </div>
+        </section>
+
+        <section id="card-art-view" x-show="routeIsCardArt">
+          <h2>Card Art</h2>
+          <div class="card-panel">
+            <p class="text-muted">Card art upload and management will be available in a later milestone.</p>
+          </div>
+        </section>
+
+        <section id="staging-view" x-show="routeIsStaging">
+          <h2>PDF Staging</h2>
+          <div class="card-panel">
+            <p class="text-muted">PDF staging and upload will be available in a later milestone.</p>
+          </div>
+        </section>
+
+        <section id="account-view" x-show="routeIsAccount">
+          <h2>Account</h2>
+          <div class="card-panel stack-4">
+            <dl>
+              <dt>Verified email</dt>
+              <dd x-text="email"></dd>
+              <dt>Namespace slug</dt>
+              <dd class="field-row">
+                <span x-text="namespaceSlug"></span>
+                <button type="button" class="button" x-on:click="copyNamespaceSlug">
+                  Copy slug
+                </button>
+              </dd>
+              <dt>Public namespace URL prefix</dt>
+              <dd x-text="namespaceUrlPrefix"></dd>
+              <dt>Allowlist status</dt>
+              <dd><span class="status-pill status-live" x-text="allowlistStatus"></span></dd>
+            </dl>
+            <p class="helper-text">
+              Public URLs use your namespace slug rather than your email address.
+            </p>
+            <input
+              class="fallback-input"
+              type="text"
+              readonly
+              aria-label="Namespace slug fallback value"
+              x-show="copyFallbackVisible"
+              x-bind:value="namespaceSlug"
+            />
+            <div class="alert alert-error" role="alert" x-show="copyFallbackVisible" x-text="copyError"></div>
+            <div class="card-panel">
+              <p class="text-muted">Namespace diagnostics will be available in a later milestone.</p>
+            </div>
+            <button type="button" class="button button-danger" disabled>
+              Delete account (available in a later milestone)
+            </button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script defer src="/static/js/api.js"></script>
+    <script defer src="/static/js/gis.js"></script>
+    <script defer src="/static/js/app.js"></script>
+    <script defer src="/static/vendor/alpine-csp.min.js"></script>
+  </body>
+</html>

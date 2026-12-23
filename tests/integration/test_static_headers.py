@@ -1,0 +1,168 @@
+"""Integration tests for static shell delivery and security/cache headers."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from ograph.adapters.api.app import create_app
+from ograph.adapters.api.config import ApiSettings
+from ograph.adapters.gcs import InMemoryObjectStorage
+from ograph.adapters.gis import FakeGoogleTokenVerifier
+from ograph.domain.identity import parse_allowlist
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SECRET = "test-session-secret-0123456789abcdef"
+
+
+def _app() -> object:
+    settings = ApiSettings(
+        base_url="https://ographs.test",
+        app_origin="http://localhost:8000",
+        google_client_id="test-google-client-id",
+        allowlist=parse_allowlist('[{"namespace_slug":"alice","email":"alice@example.com"}]'),
+        session_secret=SECRET,
+        session_cookie_secure=False,
+    )
+    return create_app(
+        settings=settings,
+        storage=InMemoryObjectStorage(),
+        verifier=FakeGoogleTokenVerifier(),
+    )
+
+
+def test_index_served_with_security_and_no_store_headers() -> None:
+    client = TestClient(_app())
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["cross-origin-opener-policy"] == "same-origin-allow-popups"
+    assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    csp = response.headers["content-security-policy"]
+    assert "'unsafe-eval'" not in csp
+    assert "'unsafe-inline'" not in csp
+    for directive in (
+        "default-src 'self'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "script-src 'self' https://accounts.google.com/gsi/client",
+        "frame-src https://accounts.google.com/gsi/",
+        "connect-src 'self' https://accounts.google.com/gsi/",
+        "style-src 'self' https://accounts.google.com/gsi/style",
+    ):
+        assert directive in csp
+
+
+def test_api_responses_have_no_store_and_coop() -> None:
+    client = TestClient(_app())
+    response = client.get("/api/config")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["cross-origin-opener-policy"] == "same-origin-allow-popups"
+
+
+def test_static_assets_are_no_cache_and_served() -> None:
+    client = TestClient(_app())
+    for path in (
+        "/static/css/base-tokens.css",
+        "/static/css/layout.css",
+        "/static/css/components.css",
+        "/static/css/utilities.css",
+        "/static/js/api.js",
+        "/static/js/gis.js",
+        "/static/js/app.js",
+        "/static/vendor/alpine-csp.min.js",
+    ):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert response.headers["cache-control"] == "no-cache"
+        assert response.headers["cross-origin-opener-policy"] == "same-origin-allow-popups"
+        head = client.head(path)
+        assert head.status_code == 200, path
+
+
+def test_index_has_no_inline_scripts_styles_or_event_handlers() -> None:
+    html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.DOTALL)
+    assert scripts
+    for attrs, body in scripts:
+        assert "src=" in attrs
+        assert body.strip() == ""
+    assert not re.search(r"\sstyle\s*=", html)
+    assert not re.search(r"\son[a-z]+\s*=", html)
+    assert "<style" not in html
+
+    css_links = re.findall(r'href="/static/css/([^"]+\.css)"', html)
+    assert css_links == [
+        "base-tokens.css",
+        "layout.css",
+        "components.css",
+        "utilities.css",
+    ]
+    script_srcs = re.findall(r'<script[^>]+src="([^"]+)"', html)
+    assert script_srcs.index("/static/js/api.js") < script_srcs.index(
+        "/static/vendor/alpine-csp.min.js"
+    )
+    assert script_srcs.index("/static/js/gis.js") < script_srcs.index(
+        "/static/vendor/alpine-csp.min.js"
+    )
+    assert script_srcs.index("/static/js/app.js") < script_srcs.index(
+        "/static/vendor/alpine-csp.min.js"
+    )
+    assert "/static/js/api.js" in script_srcs
+    assert "/static/js/gis.js" in script_srcs
+
+
+def test_index_and_frontend_match_m3_shell_with_placeholders_only() -> None:
+    html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    assert "gis-signin-container" in html
+    assert "Access is restricted to allowlisted Google accounts." in html
+    assert 'href="#/cards"' in html
+    assert 'href="#/card-art"' in html
+    assert 'href="#/staging"' in html
+    assert 'href="#/account"' in html
+    assert "later milestone" in html
+    assert 'type="file"' not in html
+    assert "/api/cards" not in html
+    assert "/api/art" not in html
+    assert "/api/staging" not in html
+
+    app_js = (REPO_ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    gis_js = (REPO_ROOT / "static" / "js" / "gis.js").read_text(encoding="utf-8")
+    assert "Alpine.data(" in app_js
+    assert "Alpine.store(" in app_js
+    assert "This Google account is not authorized to access this app." in app_js
+    assert (
+        "Your session expired — sign in again to continue. Unsaved form entries were not kept."
+        in app_js
+    )
+    assert "disableAutoSelect" in app_js
+    assert "disableAutoSelect" in gis_js
+    assert "https://accounts.google.com/gsi/client" in gis_js
+    assert "eval(" not in app_js
+    assert "eval(" not in gis_js
+    assert "innerHTML" not in app_js
+    assert "FormData" not in app_js
+    assert app_js.startswith("/**")
+
+
+def test_vendored_alpine_metadata_and_css_cloak_present() -> None:
+    vendor = REPO_ROOT / "static" / "vendor"
+    assert (vendor / "alpine-csp.min.js").is_file()
+    assert (vendor / "alpine-csp.LICENSE").is_file()
+    readme = (vendor / "README.md").read_text(encoding="utf-8")
+    assert "@alpinejs/csp" in readme
+    assert "3.17.6" in readme
+    assert (
+        "sha512-QK16UCE0RKyjeq2adGJkXsnDJ86hMensjw93+BybnEgcUz4dMy+e0lhucWjCZpNoKqfiyUBqYHckwVMOCanNuQ=="
+        in readme
+    )
+    base_tokens = (REPO_ROOT / "static" / "css" / "base-tokens.css").read_text(encoding="utf-8")
+    assert "[x-cloak]" in base_tokens
+    assert "display: none !important;" in base_tokens

@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from ograph.domain.cards import CardDraft
+
+os.environ.setdefault("SESSION_SECRET", "test-session-secret-0123456789abcdef")
+os.environ.setdefault("GOOGLE_CLIENT_ID", "test-google-client-id")
+os.environ.setdefault("APP_ORIGIN", "http://localhost:8000")
+os.environ.setdefault(
+    "ALLOWLIST_JSON",
+    '[{"namespace_slug":"maxutilitarian","email":"tests@example.com"}]',
+)
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 

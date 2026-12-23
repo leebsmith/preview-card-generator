@@ -8,7 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ograph.adapters.api.app import create_app
+from ograph.adapters.api.config import ApiSettings
 from ograph.adapters.gcs import FailureRule, InMemoryObjectStorage
+from ograph.adapters.gis import FakeGoogleTokenVerifier, VerifiedIdentity
 from ograph.domain.cards import (
     HTML_CONTENT_TYPE,
     PDF_CONTENT_TYPE,
@@ -18,9 +20,13 @@ from ograph.domain.cards import (
     card_pdf_key,
     staging_pdf_key,
 )
+from ograph.domain.identity import parse_allowlist
 
 BASE_URL = "https://ographs.test"
 USER = "alice"
+EMAIL = "alice@example.com"
+TEST_SECRET = "test-session-secret-0123456789abcdef"
+LOGIN_ORIGIN = "http://localhost:8000"
 
 
 def _payload(**overrides: Any) -> dict[str, Any]:
@@ -69,18 +75,39 @@ def _seed_inputs(
     }
 
 
+def _settings(base_url: str = BASE_URL) -> ApiSettings:
+    allowlist = parse_allowlist('[{"namespace_slug":"alice","email":"alice@example.com"}]')
+    return ApiSettings(
+        base_url=base_url,
+        app_origin=LOGIN_ORIGIN,
+        google_client_id="test-google-client-id",
+        allowlist=allowlist,
+        session_secret=TEST_SECRET,
+        session_cookie_secure=False,
+    )
+
+
 def _client(
     storage: InMemoryObjectStorage,
     purge=None,
     base_url: str = BASE_URL,
 ) -> TestClient:
+    verifier = FakeGoogleTokenVerifier({"alice-token": VerifiedIdentity(EMAIL, True, "sub-alice")})
     app = create_app(
+        settings=_settings(base_url),
         storage=storage,
         purge=purge,
-        base_url=base_url,
-        stub_user_slug=USER,
+        verifier=verifier,
     )
-    return TestClient(app)
+    client = TestClient(app)
+    response = client.post(
+        "/api/auth/google",
+        json={"credential": "alice-token"},
+        headers={"Origin": LOGIN_ORIGIN},
+    )
+    assert response.status_code == 200
+    client.headers.update({"X-CSRF-Token": response.json()["csrf_token"]})
+    return client
 
 
 def test_health_returns_ok() -> None:

@@ -5,6 +5,9 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from starlette.routing import Mount
+from starlette.staticfiles import StaticFiles
+
 from ograph.adapters.api.app import create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -96,19 +99,59 @@ def test_pure_layers_do_not_call_forbidden_builtins() -> None:
     assert violations == []
 
 
+def _flatten_routes(routes: list[object]) -> list[object]:
+    """Expand FastAPI included router wrappers into concrete routes.
+
+    Args:
+        routes: Route objects from an application or router.
+
+    Returns:
+        Flattened list of concrete route objects.
+    """
+    flattened: list[object] = []
+    for route in routes:
+        original_router = getattr(route, "original_router", None)
+        if original_router is not None:
+            flattened.extend(_flatten_routes(list(original_router.routes)))
+        else:
+            flattened.append(route)
+    return flattened
+
+
 def test_api_routes_are_limited_to_get_and_post() -> None:
-    """Only GET and POST routes exist; no PUT/PATCH/DELETE edit endpoints."""
+    """API routes are GET/POST only; /static Mount is handled separately."""
     app = create_app()
-    route_methods: dict[str, set[str]] = {}
-    for route in app.routes:
+    api_routes: dict[str, set[str]] = {}
+    other_routes: dict[str, set[str]] = {}
+    static_mounts: list[str] = []
+    for route in _flatten_routes(list(app.routes)):
+        path = str(getattr(route, "path", ""))
+        if isinstance(route, Mount):
+            static_mounts.append(path)
+            if path == "/static":
+                assert isinstance(route.app, StaticFiles)
+            continue
         methods = getattr(route, "methods", None)
         if methods is None:
             continue
-        route_methods[str(route.path)] = set(methods)
-    assert route_methods == {
-        "/health": {"GET"},
+        if path.startswith("/api/"):
+            api_routes[path] = set(methods)
+        else:
+            other_routes[path] = set(methods)
+    assert static_mounts == ["/static"]
+    assert api_routes == {
+        "/api/config": {"GET"},
+        "/api/session": {"GET"},
+        "/api/auth/google": {"POST"},
+        "/api/auth/signout": {"POST"},
         "/api/cards": {"POST"},
     }
-    every_method = {method for methods in route_methods.values() for method in methods}
-    assert every_method <= ALLOWED_ROUTE_METHODS
+    assert other_routes == {"/health": {"GET"}, "/": {"GET"}}
+    every_api_method = {method for methods in api_routes.values() for method in methods}
+    assert every_api_method <= ALLOWED_ROUTE_METHODS
+    every_method = {
+        method
+        for methods in list(api_routes.values()) + list(other_routes.values())
+        for method in methods
+    }
     assert not ({"PUT", "PATCH", "DELETE"} & every_method)
