@@ -125,6 +125,26 @@ def test_failure_rule_before_and_after_and_remaining_count() -> None:
     assert second.size == 2
 
 
+def test_list_returns_sorted_prefix_metadata_including_markers() -> None:
+    storage = InMemoryObjectStorage()
+    storage.seed("alice/card_art/b.png", b"b", content_type="image/png", cache_control="cc")
+    storage.seed("alice/card_art/a.png", b"a", content_type="image/png", cache_control="cc")
+    storage.seed(
+        "alice/card_art/", b"", content_type="application/octet-stream", cache_control="cc"
+    )
+    storage.seed("alice/cards/a.html", b"h", content_type="text/html", cache_control="cc")
+    storage.seed("alice/card_art_extra/x.png", b"x", content_type="image/png", cache_control="cc")
+    listed = storage.list("alice/card_art/")
+    assert [info.key for info in listed] == [
+        "alice/card_art/",
+        "alice/card_art/a.png",
+        "alice/card_art/b.png",
+    ]
+    assert listed[1].size == 1
+    assert listed[1].content_type == "image/png"
+    assert storage.list("missing/prefix/") == []
+
+
 def test_remove_object_hook_simulates_concurrent_delete() -> None:
     storage = InMemoryObjectStorage(
         hooks=[RemoveObjectHook("write", "card", "alice/card_art/pic.png")]

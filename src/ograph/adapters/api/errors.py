@@ -14,6 +14,7 @@ from ograph.adapters.gcs import (
     StorageNotFound,
     StoragePreconditionFailed,
 )
+from ograph.domain.art import ArtReferencedError
 from ograph.domain.cards import CardValidationError
 from ograph.domain.publishing import CardPublishConflict, CardPublishResourceMissing
 
@@ -134,6 +135,20 @@ def register_exception_handlers(app: FastAPI) -> None:
         """
         del request
         return error_response(400, exc.code, exc.message)
+
+    @app.exception_handler(ArtReferencedError)
+    def handle_art_referenced(request: Request, exc: ArtReferencedError) -> JSONResponse:
+        """Translate referenced-art delete conflicts into HTTP 409 envelopes.
+
+        Args:
+            request: Incoming request.
+            exc: Referenced-art error with card slugs.
+
+        Returns:
+            HTTP 409 JSON error envelope with code ``art_referenced``.
+        """
+        del request
+        return error_response(409, "art_referenced", exc.message)
 
     @app.exception_handler(CardPublishConflict)
     def handle_publish_conflict(

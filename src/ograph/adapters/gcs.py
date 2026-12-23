@@ -245,6 +245,18 @@ class ObjectStorage(Protocol):
         """
         ...
 
+    def list(self, prefix: str) -> list[ObjectInfo]:
+        """List metadata for objects whose keys start with ``prefix``.
+
+        Args:
+            prefix: Object-key prefix to list (callers include a trailing ``/``
+                for direct-child listings).
+
+        Returns:
+            Sorted list of ``ObjectInfo`` metadata entries.
+        """
+        ...
+
 
 class InMemoryObjectStorage:
     """Offline in-memory implementation of ``ObjectStorage`` with fault injection.
@@ -551,6 +563,17 @@ class InMemoryObjectStorage:
         del self._objects[key]
         self._run_hooks("delete", key)
         self._maybe_fail("delete", key, "after")
+
+    def list(self, prefix: str) -> list[ObjectInfo]:
+        """List metadata for objects whose keys start with ``prefix``.
+
+        Args:
+            prefix: Object-key prefix to match.
+
+        Returns:
+            Sorted list of ``ObjectInfo`` metadata entries.
+        """
+        return [self._objects[key][1] for key in sorted(self._objects) if key.startswith(prefix)]
 
 
 def _run_rollback(

@@ -75,6 +75,38 @@
     padding: var(--space-5);
   }
 
+  .art-toolbar {
+    margin: var(--space-4) 0;
+  }
+
+  .art-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: var(--space-4);
+    margin-top: var(--space-4);
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-5);
+    background: rgba(15, 23, 42, 0.55);
+  }
+
+  .modal-card {
+    width: min(100%, 480px);
+    max-height: 90vh;
+    overflow: auto;
+    padding: var(--space-5);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+  }
+
   @media (max-width: 720px) {
     .primary-nav {
       display: none;

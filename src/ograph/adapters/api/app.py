@@ -13,7 +13,7 @@ from starlette.responses import FileResponse
 from ograph.adapters.api.config import ApiSettings, ConfigError
 from ograph.adapters.api.deps import SESSION_EXPIRED_MESSAGE, resolve_session
 from ograph.adapters.api.errors import error_response, register_exception_handlers
-from ograph.adapters.api.routes import auth, cards, health
+from ograph.adapters.api.routes import art, auth, cards, health
 from ograph.adapters.api.security import (
     cache_control_for_path,
     clear_session_cookie,
@@ -159,6 +159,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(cards.router)
+    app.include_router(art.router)
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     @app.get("/", include_in_schema=False)

@@ -97,4 +97,52 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius);
   }
+
+  .art-card {
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+  }
+
+  .art-thumb-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 120px;
+    overflow: hidden;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+  }
+
+  .art-thumb {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 180px;
+    object-fit: cover;
+  }
+
+  .art-thumb.is-broken {
+    display: none;
+  }
+
+  .art-thumb-fallback {
+    display: none;
+    padding: var(--space-3);
+    color: var(--color-muted);
+    font-size: 0.9rem;
+  }
+
+  .art-thumb.is-broken + .art-thumb-fallback {
+    display: block;
+  }
+
+  .art-preview {
+    max-width: 100%;
+    max-height: 180px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+  }
 }

@@ -89,10 +89,143 @@
         </section>
 
         <section id="card-art-view" x-show="routeIsCardArt">
-          <h2>Card Art</h2>
-          <div class="card-panel">
-            <p class="text-muted">Card art upload and management will be available in a later milestone.</p>
+          <h2 id="card-art-heading" tabindex="-1">Card Art</h2>
+          <p class="helper-text">Uploaded art cannot be replaced or overwritten in v1.</p>
+          <div class="alert alert-error" role="alert" x-show="artHasError">
+            <span x-text="artError"></span>
+            <button type="button" class="button" x-on:click="clearArtError">Dismiss</button>
           </div>
+          <div class="alert alert-warning" role="alert" x-show="artHasWarning">
+            <span x-text="artWarning"></span>
+            <button type="button" class="button" x-on:click="clearArtWarning">Dismiss</button>
+          </div>
+          <div class="text-muted" role="status" aria-live="polite" x-show="artHasStatus" x-text="artStatus"></div>
+
+          <div class="card-panel stack-4">
+            <h3>Upload art</h3>
+            <div class="field-row">
+              <label for="art-file-input">Choose image</label>
+              <input
+                id="art-file-input"
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp"
+                aria-label="Choose card art image"
+              />
+            </div>
+            <div class="field-row">
+              <label for="art-filename-input">Target filename</label>
+              <input
+                id="art-filename-input"
+                type="text"
+                x-model="artFilename"
+                x-on:input="handleArtFilenameInput"
+                aria-label="Target art filename"
+              />
+            </div>
+            <p class="helper-text">
+              1200×630 target; PNG/JPEG/WEBP; min 600x315; aspect ratio 1.80–2.05;
+              maximum 5 MiB (5,242,880 bytes).
+            </p>
+            <template x-if="artPreviewVisible">
+              <div>
+                <img class="art-preview" x-bind:src="artPreviewUrl" alt="Selected art preview" />
+              </div>
+            </template>
+            <div class="alert alert-error" role="alert" x-show="artHasPreflightErrors" x-text="artPreflightErrorText"></div>
+            <div class="alert alert-error" role="alert" x-show="artUploadHasError">
+              <span x-text="artUploadError"></span>
+              <button type="button" class="button" x-on:click="clearArtUploadError">Dismiss</button>
+            </div>
+            <div class="inline-actions">
+              <button
+                type="button"
+                class="button button-primary"
+                x-on:click="uploadArt"
+                x-bind:disabled="artUploadDisabled"
+                x-bind:aria-busy="artUploadAriaBusy"
+              >
+                Upload art
+              </button>
+            </div>
+          </div>
+
+          <div class="art-toolbar inline-actions">
+            <label class="field-row">
+              <input
+                type="checkbox"
+                x-model="artFilterOrphansOnly"
+                x-on:change="applyArtFilter"
+              />
+              Orphans only
+            </label>
+            <button
+              id="art-refresh-button"
+              type="button"
+              class="button"
+              x-on:click="loadArt"
+              x-bind:disabled="artLoading"
+            >
+              Refresh
+            </button>
+            <span class="text-muted" x-text="artOrphanSummaryText"></span>
+          </div>
+
+          <div class="card-panel" x-show="artEmptyNoArt">
+            <p class="text-muted">No card art uploaded yet.</p>
+          </div>
+          <div class="card-panel" x-show="artEmptyNoOrphans">
+            <p class="text-muted">No orphan art.</p>
+          </div>
+          <div class="text-muted" role="status" aria-live="polite" x-show="artLoading">
+            Loading card art…
+          </div>
+
+          <div class="art-list" x-show="artHasVisibleItems">
+            <template x-for="item in artVisibleItems" x-bind:key="item.filename">
+              <article class="art-card stack-2">
+                <div class="art-thumb-wrap">
+                  <img class="art-thumb" x-bind:src="item.url" x-bind:alt="item.filename" />
+                  <span class="art-thumb-fallback">Preview unavailable</span>
+                </div>
+                <h3 x-text="item.filename"></h3>
+                <p class="helper-text" x-text="item.metaLabel"></p>
+                <p>
+                  <span class="status-pill status-warning" x-show="item.isOrphan">Orphan — not referenced</span>
+                  <span class="status-pill status-live" x-show="item.hasReferences" x-text="item.referenceSummary"></span>
+                </p>
+                <p class="helper-text" x-show="item.hasReferences" x-text="item.referencedByLabel"></p>
+                <div class="inline-actions">
+                  <button
+                    type="button"
+                    class="button"
+                    x-on:click="copyArtUrl"
+                    x-bind:data-url="item.url"
+                  >
+                    Copy image URL
+                  </button>
+                  <button
+                    type="button"
+                    class="button button-danger"
+                    x-on:click="openArtDelete"
+                    x-bind:data-filename="item.filename"
+                    x-bind:disabled="item.deleteDisabled"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </article>
+            </template>
+          </div>
+
+          <input
+            class="fallback-input"
+            type="text"
+            readonly
+            aria-label="Art URL fallback value"
+            x-show="artCopyFallbackVisible"
+            x-bind:value="artCopyFallbackUrl"
+          />
+          <div class="alert alert-error" role="alert" x-show="artCopyFallbackVisible" x-text="artCopyError"></div>
         </section>
 
         <section id="staging-view" x-show="routeIsStaging">
@@ -133,7 +266,17 @@
             />
             <div class="alert alert-error" role="alert" x-show="copyFallbackVisible" x-text="copyError"></div>
             <div class="card-panel">
-              <p class="text-muted">Namespace diagnostics will be available in a later milestone.</p>
+              <h3>Namespace diagnostics</h3>
+              <p>
+                <span x-show="artLoading">Loading…</span>
+                <a href="#/card-art" x-show="artOrphanCountAvailable" x-on:click="closeDrawer">
+                  <span x-text="artOrphanSummaryText"></span> — open Card Art
+                </a>
+                <span class="text-muted" x-show="artOrphanCountUnavailable">
+                  Orphan art count unavailable
+                </span>
+              </p>
+              <p class="text-muted">Card diagnostics will be available in a later milestone.</p>
             </div>
             <button type="button" class="button button-danger" disabled>
               Delete account (available in a later milestone)
@@ -143,8 +286,47 @@
       </main>
     </div>
 
+    <div
+      id="art-delete-modal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="art-delete-title"
+      x-show="artModalOpen"
+    >
+      <div class="modal-card stack-4">
+        <h2 id="art-delete-title">Delete art?</h2>
+        <p><strong x-text="artModalFilename"></strong></p>
+        <p class="helper-text" x-text="artModalUrl"></p>
+        <p>
+          This permanently deletes the art file. This cannot be undone. Cache purge is
+          best-effort; a purge failure will be shown as a warning.
+        </p>
+        <div class="alert alert-error" role="alert" x-show="artModalHasError" x-text="artModalError"></div>
+        <div class="inline-actions">
+          <button
+            id="art-modal-cancel"
+            type="button"
+            class="button"
+            x-on:click="closeArtModal"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="button button-danger"
+            x-on:click="confirmArtDelete"
+            x-bind:disabled="artModalDeleting"
+          >
+            Delete art
+          </button>
+        </div>
+      </div>
+    </div>
+
     <script defer src="/static/js/api.js"></script>
     <script defer src="/static/js/gis.js"></script>
+    <script defer src="/static/js/art.js"></script>
     <script defer src="/static/js/app.js"></script>
     <script defer src="/static/vendor/alpine-csp.min.js"></script>
   </body>

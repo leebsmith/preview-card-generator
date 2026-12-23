@@ -33,6 +33,7 @@ def test_csp_has_strict_baseline_and_gis_allowances_without_eval() -> None:
     csp = CONTENT_SECURITY_POLICY
     assert "'unsafe-eval'" not in csp
     assert "'unsafe-inline'" not in csp
+    assert "blob:" not in csp
     assert "default-src 'self'" in csp
     assert "base-uri 'self'" in csp
     assert "form-action 'self'" in csp
@@ -76,6 +77,9 @@ def test_vendored_alpine_is_local_and_pinned() -> None:
     assert script_srcs.index("/static/js/app.js") < script_srcs.index(
         "/static/vendor/alpine-csp.min.js"
     )
+    assert script_srcs.index("/static/js/art.js") < script_srcs.index(
+        "/static/vendor/alpine-csp.min.js"
+    )
     assert "cdn." not in html
     assert "unpkg" not in html
     readme = (STATIC / "vendor" / "README.md").read_text(encoding="utf-8")
@@ -85,3 +89,47 @@ def test_vendored_alpine_is_local_and_pinned() -> None:
         in readme
     )
     assert (STATIC / "vendor" / "alpine-csp.LICENSE").is_file()
+
+
+def test_card_art_ui_matches_design_and_csp_safe_preview_rules() -> None:
+    """Card Art UI uses validated FileReader preview, no drag/drop, safe copy."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    app_js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
+    art_js = (STATIC / "js" / "art.js").read_text(encoding="utf-8")
+    api_js = (STATIC / "js" / "api.js").read_text(encoding="utf-8")
+    assert 'id="art-file-input"' in html
+    assert 'accept=".png,.jpg,.jpeg,.webp"' in html
+    file_input = re.search(r'<input[^>]*id="art-file-input"[^>]*>', html, re.DOTALL)
+    assert file_input is not None
+    assert "multiple" not in file_input.group(0)
+    assert "ondrop" not in html.lower()
+    assert "ondragover" not in html.lower()
+    assert "Uploaded art cannot be replaced or overwritten in v1." in html
+    assert "No card art uploaded yet." in html
+    assert "No orphan art." in html
+    assert "Orphans only" in html
+    assert 'id="art-delete-modal"' in html
+    assert "FileReader" in art_js
+    assert "readAsDataURL" in art_js
+    assert "MAX_RASTER_BYTES" in art_js
+    assert "RATIO_MIN" in art_js
+    assert "RATIO_MAX" in art_js
+    assert "window.ographArt.readThumbnail" in app_js
+    assert "FileReader" not in app_js
+    assert "blob:" not in html
+    assert "blob:" not in app_js
+    assert "blob:" not in art_js
+    for js_path in sorted((STATIC / "js").glob("*.js")):
+        assert "createObjectURL" not in js_path.read_text(encoding="utf-8"), js_path
+    assert "An art file named" in app_js
+    assert "Filenames are immutable" in app_js
+    assert "Referenced by: " in app_js
+    assert "Delete those cards first." in app_js
+    assert "deleteDisabled" in app_js
+    assert "postForm" in api_js
+    assert 'credentials: "same-origin"' in api_js
+    assert "X-CSRF-Token" in api_js
+    assert "setAuthFailureHandler" in api_js
+    assert "ograph-return-hash" in app_js
+    assert "csrf_failed" in api_js
+    assert "alpine:init" in app_js

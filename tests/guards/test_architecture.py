@@ -135,9 +135,9 @@ def test_api_routes_are_limited_to_get_and_post() -> None:
         if methods is None:
             continue
         if path.startswith("/api/"):
-            api_routes[path] = set(methods)
+            api_routes.setdefault(path, set()).update(methods)
         else:
-            other_routes[path] = set(methods)
+            other_routes.setdefault(path, set()).update(methods)
     assert static_mounts == ["/static"]
     assert api_routes == {
         "/api/config": {"GET"},
@@ -145,6 +145,8 @@ def test_api_routes_are_limited_to_get_and_post() -> None:
         "/api/auth/google": {"POST"},
         "/api/auth/signout": {"POST"},
         "/api/cards": {"POST"},
+        "/api/art": {"GET", "POST"},
+        "/api/art/delete": {"POST"},
     }
     assert other_routes == {"/health": {"GET"}, "/": {"GET"}}
     every_api_method = {method for methods in api_routes.values() for method in methods}
@@ -155,3 +157,20 @@ def test_api_routes_are_limited_to_get_and_post() -> None:
         for method in methods
     }
     assert not ({"PUT", "PATCH", "DELETE"} & every_method)
+
+
+def test_no_in_place_card_art_edit_routes() -> None:
+    """No PUT/PATCH/DELETE card-art routes exist; only list/upload/delete POST."""
+    app = create_app()
+    art_routes: dict[str, set[str]] = {}
+    for route in _flatten_routes(list(app.routes)):
+        path = str(getattr(route, "path", ""))
+        methods = getattr(route, "methods", None)
+        if methods is not None and path.startswith("/api/art"):
+            art_routes.setdefault(path, set()).update(methods)
+    assert art_routes == {
+        "/api/art": {"GET", "POST"},
+        "/api/art/delete": {"POST"},
+    }
+    for methods in art_routes.values():
+        assert not ({"PUT", "PATCH", "DELETE"} & methods)

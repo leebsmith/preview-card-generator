@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class CreateCardRequest(BaseModel):
@@ -103,3 +103,105 @@ class AuthConfigResponse(BaseModel):
     """
 
     google_client_id: str
+
+
+class ArtItem(BaseModel):
+    """Owned card-art item returned by list/upload endpoints.
+
+    Attributes:
+        filename: Flat filename under the owned ``card_art/`` prefix.
+        url: Public art URL.
+        size_bytes: Object byte size.
+        format: Sniffed raster format, or ``None`` for legacy/unparseable objects.
+        width: Sniffed pixel width, or ``None`` when unavailable.
+        height: Sniffed pixel height, or ``None`` when unavailable.
+        generation: Storage generation used for delete preconditions.
+        referenced_by: Sorted card slugs that reference this art file.
+        is_orphan: Whether no owned card references this art file.
+    """
+
+    filename: str
+    url: str
+    size_bytes: int
+    format: str | None
+    width: int | None
+    height: int | None
+    generation: int
+    referenced_by: list[str]
+    is_orphan: bool
+
+
+class ArtListResponse(BaseModel):
+    """Response envelope for listing owned card art.
+
+    Attributes:
+        art: Owned art items.
+    """
+
+    art: list[ArtItem]
+
+
+class ArtUploadResponse(BaseModel):
+    """Response envelope for a successful card-art upload.
+
+    Attributes:
+        art: Newly created art item.
+    """
+
+    art: ArtItem
+
+
+class ArtDeleteRequest(BaseModel):
+    """JSON request body for deleting an owned card-art object.
+
+    Attributes:
+        filename: Single-segment art filename to delete.
+        expected_generation: Optional generation observed by the client.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str
+    expected_generation: int | None = None
+
+    @field_validator("expected_generation", mode="before")
+    @classmethod
+    def reject_bool_generation(cls, value: object) -> object:
+        """Reject booleans for ``expected_generation``.
+
+        Args:
+            value: Raw field value.
+
+        Returns:
+            Unchanged value when not a boolean.
+
+        Raises:
+            ValueError: If a boolean was supplied.
+        """
+        if isinstance(value, bool):
+            raise ValueError("expected_generation must be an integer")
+        return value
+
+
+class ArtDeletedSummary(BaseModel):
+    """Deleted card-art summary.
+
+    Attributes:
+        filename: Deleted art filename.
+        url: Deleted art public URL.
+    """
+
+    filename: str
+    url: str
+
+
+class ArtDeleteResponse(BaseModel):
+    """Response envelope for a successful card-art delete.
+
+    Attributes:
+        deleted: Deleted art summary.
+        warnings: Non-fatal warnings (e.g. best-effort cache purge failure).
+    """
+
+    deleted: ArtDeletedSummary
+    warnings: list[str] = Field(default_factory=list)

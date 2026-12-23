@@ -112,6 +112,9 @@ def test_index_has_no_inline_scripts_styles_or_event_handlers() -> None:
     assert script_srcs.index("/static/js/gis.js") < script_srcs.index(
         "/static/vendor/alpine-csp.min.js"
     )
+    assert script_srcs.index("/static/js/art.js") < script_srcs.index(
+        "/static/vendor/alpine-csp.min.js"
+    )
     assert script_srcs.index("/static/js/app.js") < script_srcs.index(
         "/static/vendor/alpine-csp.min.js"
     )
@@ -119,7 +122,7 @@ def test_index_has_no_inline_scripts_styles_or_event_handlers() -> None:
     assert "/static/js/gis.js" in script_srcs
 
 
-def test_index_and_frontend_match_m3_shell_with_placeholders_only() -> None:
+def test_index_and_frontend_match_m4_shell_and_card_art_ui() -> None:
     html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
     assert "gis-signin-container" in html
     assert "Access is restricted to allowlisted Google accounts." in html
@@ -128,13 +131,26 @@ def test_index_and_frontend_match_m3_shell_with_placeholders_only() -> None:
     assert 'href="#/staging"' in html
     assert 'href="#/account"' in html
     assert "later milestone" in html
-    assert 'type="file"' not in html
+    assert 'type="file"' in html
+    assert 'id="art-file-input"' in html
+    assert 'accept=".png,.jpg,.jpeg,.webp"' in html
+    file_input = re.search(r'<input[^>]*id="art-file-input"[^>]*>', html, re.DOTALL)
+    assert file_input is not None
+    assert "multiple" not in file_input.group(0)
+    assert "ondrop" not in html.lower()
+    assert "Uploaded art cannot be replaced or overwritten in v1." in html
+    assert "No card art uploaded yet." in html
+    assert "No orphan art." in html
+    assert "Orphans only" in html
+    assert 'id="art-delete-modal"' in html
     assert "/api/cards" not in html
     assert "/api/art" not in html
     assert "/api/staging" not in html
 
     app_js = (REPO_ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
     gis_js = (REPO_ROOT / "static" / "js" / "gis.js").read_text(encoding="utf-8")
+    art_js = (REPO_ROOT / "static" / "js" / "art.js").read_text(encoding="utf-8")
+    api_js = (REPO_ROOT / "static" / "js" / "api.js").read_text(encoding="utf-8")
     assert "Alpine.data(" in app_js
     assert "Alpine.store(" in app_js
     assert "This Google account is not authorized to access this app." in app_js
@@ -147,9 +163,24 @@ def test_index_and_frontend_match_m3_shell_with_placeholders_only() -> None:
     assert "https://accounts.google.com/gsi/client" in gis_js
     assert "eval(" not in app_js
     assert "eval(" not in gis_js
+    assert "eval(" not in art_js
+    assert "eval(" not in api_js
     assert "innerHTML" not in app_js
-    assert "FormData" not in app_js
+    assert "innerHTML" not in art_js
+    assert "FormData" in app_js
+    assert "postForm" in api_js
+    assert "FileReader" in art_js
+    assert "readAsDataURL" in art_js
+    assert "max-age" in app_js.lower() or "MAX_RASTER_BYTES" in art_js
     assert app_js.startswith("/**")
+    assert art_js.startswith("/**")
+    assert api_js.startswith("/**")
+
+    script_srcs = re.findall(r'<script[^>]+src="([^"]+)"', html)
+    assert "/static/js/art.js" in script_srcs
+    assert script_srcs.index("/static/js/art.js") < script_srcs.index(
+        "/static/vendor/alpine-csp.min.js"
+    )
 
 
 def test_vendored_alpine_metadata_and_css_cloak_present() -> None:

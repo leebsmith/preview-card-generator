@@ -471,6 +471,34 @@ def _sniff_raster(data: bytes) -> tuple[ImageFormat, int | None, int | None] | N
     return None
 
 
+def sniff_raster(data: bytes) -> RasterInfo | None:
+    """Sniff raster format and dimensions without enforcing upload policy.
+
+    Used for read-only listing of existing objects, including legacy images
+    that may violate upload size, minimum-dimension, aspect-ratio, or filename
+    rules. SVG and unsupported/truncated headers return ``None``.
+
+    Args:
+        data: Candidate image bytes.
+
+    Returns:
+        ``RasterInfo`` with sniffed format and dimensions, or ``None`` when the
+        bytes are not a recognized PNG/JPEG/WEBP header with valid dimensions.
+    """
+    if not isinstance(data, (bytes, bytearray)):
+        return None
+    raw = bytes(data)
+    if _looks_like_svg(raw):
+        return None
+    sniffed = _sniff_raster(raw)
+    if sniffed is None:
+        return None
+    image_format, width, height = sniffed
+    if width is None or height is None or width <= 0 or height <= 0:
+        return None
+    return RasterInfo(image_format, width, height, len(raw))
+
+
 def validate_raster(data: bytes, filename: str) -> RasterInfo:
     """Validate raster art bytes against previewer-compatible card rules.
 
