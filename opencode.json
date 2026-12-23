@@ -1,0 +1,55 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "PLAN.md",
+    "DECISIONS.md"
+  ],
+  "permission": {
+    "read": "allow",
+    "glob": "allow",
+    "grep": "allow",
+    "list": "allow",
+    "webfetch": "ask",
+    "edit": {
+      "*": "ask",
+      "tests/unit/**": "allow",
+      "tests/integration/**": "allow",
+      "tests/guards/**": "ask",
+      "AGENTS.md": "ask",
+      "PLAN.md": "ask",
+      "DECISIONS.md": "ask",
+      "UI_SPEC.md": "ask",
+      "contracts/**": "ask",
+      "opencode.json": "ask",
+      "pyproject.toml": "ask",
+      "requirements*.txt": "ask",
+      "Makefile": "ask",
+      ".gitignore": "ask"
+    },
+    "bash": {
+      "*": "ask",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "git show*": "allow",
+      "make test": "allow",
+      "make lint": "allow",
+      "make check": "allow",
+      "pytest*": "allow",
+      ".venv/bin/pytest*": "allow",
+      "ruff check*": "allow",
+      ".venv/bin/ruff check*": "allow",
+      "ruff check --fix*": "ask",
+      ".venv/bin/ruff check --fix*": "ask",
+      "git commit*": "ask",
+      "git push*": "ask",
+      "git reset*": "ask",
+      "git clean*": "ask",
+      "pip install*": "ask",
+      ".venv/bin/pip install*": "ask",
+      "gcloud *": "ask",
+      "make -C *preview-card-previewer*": "ask",
+      "rm *": "ask"
+    }
+  }
+}
