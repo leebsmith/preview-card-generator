@@ -60,3 +60,9 @@ Read `DECISIONS.md` and `PLAN.md` at session start. `DECISIONS.md` records settl
 - **Python docstrings (strict):** Every module, class, function, and method in `src/` must have a complete Google-style docstring covering purpose, `Args`, `Returns`, `Raises`, contracts, invariants, and non-obvious edge cases. Keep docstrings accurate and in sync with code changes (enforced via `ruff` docstring rules).
 - **JSDoc (strict):** Every standalone JS file, exported symbol, function, and Alpine component/store helper in `static/` must have complete JSDoc (`@param`, `@returns`, `@throws` where applicable, plus state/side-effect invariants).
 - **Formatting:** Prefer readable formatting over exploded call expressions or code golf.
+
+## 7. Tooling
+
+### Non-paged git output
+
+- Disable git's interactive pager in all shell commands and checks so pagers do not stall execution or break chained output. Use `git --no-pager <subcommand>` (e.g., `git --no-pager diff --stat`, `git --no-pager log -n 5`) or prefix commands with `GIT_PAGER=cat`. Do not rely on `PAGER=cat` alone (it does not override `core.pager`), and do not modify global `core.pager` settings.
