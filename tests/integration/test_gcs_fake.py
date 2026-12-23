@@ -1,0 +1,147 @@
+"""Integration tests for the in-memory GCS fake's protocol semantics."""
+
+from __future__ import annotations
+
+import pytest
+
+from ograph.adapters.gcs import (
+    FailureRule,
+    InjectedStorageFailure,
+    InMemoryObjectStorage,
+    RemoveObjectHook,
+    StorageNotFound,
+    StoragePreconditionFailed,
+)
+
+
+def test_create_only_write_and_read_roundtrip() -> None:
+    storage = InMemoryObjectStorage()
+    info = storage.write(
+        "alice/card_art/pic.png",
+        b"abc",
+        content_type="image/png",
+        cache_control="public, max-age=60",
+        if_generation_match=0,
+    )
+    assert info.generation == 1
+    assert info.size == 3
+    assert storage.head("alice/card_art/pic.png") == info
+    data, read_info = storage.read("alice/card_art/pic.png")
+    assert data == b"abc"
+    assert read_info == info
+    with pytest.raises(StoragePreconditionFailed):
+        storage.write(
+            "alice/card_art/pic.png",
+            b"overwrite",
+            content_type="image/png",
+            cache_control="public, max-age=60",
+            if_generation_match=0,
+        )
+
+
+def test_missing_objects_raise_storage_not_found() -> None:
+    storage = InMemoryObjectStorage()
+    assert storage.head("missing") is None
+    with pytest.raises(StorageNotFound):
+        storage.read("missing")
+    with pytest.raises(StorageNotFound):
+        storage.copy(
+            "missing",
+            "dest",
+            content_type="application/pdf",
+            cache_control="public, max-age=60",
+            if_generation_match=0,
+        )
+    with pytest.raises(StorageNotFound):
+        storage.delete("missing")
+
+
+def test_copy_checks_source_and_destination_generations() -> None:
+    storage = InMemoryObjectStorage()
+    source = storage.seed("src", b"data", content_type="application/pdf", cache_control="cc")
+    copied = storage.copy(
+        "src",
+        "dst",
+        content_type="application/pdf",
+        cache_control="new-cc",
+        if_source_generation_match=source.generation,
+        if_generation_match=0,
+    )
+    assert copied.generation > source.generation
+    assert storage.read("dst")[0] == b"data"
+    assert copied.cache_control == "new-cc"
+    with pytest.raises(StoragePreconditionFailed):
+        storage.copy(
+            "src",
+            "dst-2",
+            content_type="application/pdf",
+            cache_control="cc",
+            if_source_generation_match=source.generation + 1,
+            if_generation_match=0,
+        )
+    with pytest.raises(StoragePreconditionFailed):
+        storage.copy(
+            "src",
+            "dst",
+            content_type="application/pdf",
+            cache_control="cc",
+            if_source_generation_match=source.generation,
+            if_generation_match=0,
+        )
+
+
+def test_delete_requires_matching_generation() -> None:
+    storage = InMemoryObjectStorage()
+    info = storage.seed("key", b"data", content_type="text/plain", cache_control="cc")
+    with pytest.raises(StoragePreconditionFailed):
+        storage.delete("key", if_generation_match=info.generation + 1)
+    assert storage.head("key") is not None
+    storage.delete("key", if_generation_match=info.generation)
+    assert storage.head("key") is None
+
+
+def test_failure_rule_before_and_after_and_remaining_count() -> None:
+    storage = InMemoryObjectStorage(
+        failures=[
+            FailureRule("write", "k", timing="before", remaining=1),
+            FailureRule("write", "k", timing="after", remaining=1),
+        ]
+    )
+    with pytest.raises(InjectedStorageFailure):
+        storage.write("k", b"v", content_type="t", cache_control="c", if_generation_match=0)
+    assert storage.head("k") is None
+    with pytest.raises(InjectedStorageFailure):
+        storage.write("k", b"v", content_type="t", cache_control="c", if_generation_match=0)
+    assert storage.head("k") is not None
+    current = storage.head("k")
+    assert current is not None
+    second = storage.write(
+        "k",
+        b"v2",
+        content_type="t",
+        cache_control="c",
+        if_generation_match=current.generation,
+    )
+    assert second.size == 2
+
+
+def test_remove_object_hook_simulates_concurrent_delete() -> None:
+    storage = InMemoryObjectStorage(
+        hooks=[RemoveObjectHook("write", "card", "alice/card_art/pic.png")]
+    )
+    storage.seed(
+        "alice/card_art/pic.png",
+        b"art",
+        content_type="image/png",
+        cache_control="cc",
+    )
+    storage.write(
+        "card",
+        b"html",
+        content_type="text/html",
+        cache_control="cc",
+        if_generation_match=0,
+    )
+    assert storage.head("alice/card_art/pic.png") is None
+    with pytest.raises(StorageNotFound):
+        storage.read("alice/card_art/pic.png")
