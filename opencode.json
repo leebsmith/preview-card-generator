@@ -3,8 +3,8 @@
   "instructions": [
     "PLAN.md",
     "DECISIONS.md",
-    "UI_SPEC.md",
-    "contracts/*.md"
+    "docs/ui_design.md",
+    "docs/contracts/*.md"
   ],
   "permission": {
     "read": "allow",
@@ -20,8 +20,8 @@
       "AGENTS.md": "ask",
       "PLAN.md": "ask",
       "DECISIONS.md": "ask",
-      "UI_SPEC.md": "ask",
-      "contracts/**": "ask",
+      "docs/ui_design.md": "ask",
+      "docs/contracts/**": "ask",
       "opencode.json": "ask",
       "pyproject.toml": "ask",
       "requirements*.txt": "ask",
