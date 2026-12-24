@@ -44,6 +44,7 @@ PREVIEWER_SUMMARY_LARGE_RATIO_MAX = 2.05
 PREVIEWER_WARN_IMAGE_BYTES = 5 * 1024 * 1024
 PREVIEWER_FAIL_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_RASTER_BYTES = PREVIEWER_WARN_IMAGE_BYTES
+MAX_PDF_BYTES = 20 * 1024 * 1024
 SUMMARY_LARGE_IMAGE_MIN_WIDTH = PREVIEWER_WARN_IMAGE_MIN_WIDTH
 SUMMARY_LARGE_IMAGE_MIN_HEIGHT = PREVIEWER_WARN_IMAGE_MIN_HEIGHT
 SUMMARY_LARGE_IMAGE_RATIO_MIN = PREVIEWER_SUMMARY_LARGE_RATIO_MIN
@@ -282,6 +283,22 @@ def staging_pdf_key(user: str, slug: str) -> str:
         Bucket key ``<user>/_staging/<slug>.pdf``.
     """
     return f"{validate_user(user)}/_staging/{validate_slug(slug)}.pdf"
+
+
+def staging_pdf_url(base_url: str, user: str, slug: str) -> str:
+    """Build the public URL for a staged PDF object.
+
+    Args:
+        base_url: Public origin such as ``https://ograph.blog``.
+        user: Validated user namespace slug.
+        slug: Validated card slug.
+
+    Returns:
+        Public URL ``<base_url>/<user>/_staging/<slug>.pdf``.
+    """
+    return (
+        f"{_normalize_base_url(base_url)}/{validate_user(user)}/_staging/{validate_slug(slug)}.pdf"
+    )
 
 
 def _normalize_base_url(base_url: str) -> str:
@@ -564,23 +581,27 @@ def validate_raster(data: bytes, filename: str) -> RasterInfo:
     return RasterInfo(image_format, width, height, len(raw))
 
 
-def validate_pdf(data: bytes) -> PdfInfo:
-    """Validate that linked content begins with a PDF signature.
+def validate_pdf(data: bytes, *, max_bytes: int = MAX_PDF_BYTES) -> PdfInfo:
+    """Validate that linked content begins with a PDF signature and size cap.
 
     Args:
         data: Raw PDF payload bytes.
+        max_bytes: Maximum accepted PDF byte length (default 20 MiB).
 
     Returns:
         ``PdfInfo`` describing the validated payload.
 
     Raises:
-        CardValidationError: If the payload is empty or lacks ``%PDF-`` at the start.
+        CardValidationError: If the payload is not bytes, empty, lacks
+            ``%PDF-`` at the start, or exceeds ``max_bytes``.
     """
     if not isinstance(data, (bytes, bytearray)):
         raise CardValidationError("invalid_pdf", "PDF payload must be bytes")
     raw = bytes(data)
     if not raw.startswith(b"%PDF-"):
         raise CardValidationError("invalid_pdf", "linked content must be a PDF starting with %PDF-")
+    if len(raw) > max_bytes:
+        raise CardValidationError("pdf_too_large", f"PDF exceeds the {max_bytes} byte limit")
     return PdfInfo(len(raw))
 
 

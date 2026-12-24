@@ -9,9 +9,11 @@ contact Google.
 
 from __future__ import annotations
 
+import threading
+import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -197,6 +199,124 @@ class UrllibTransport:
             raise GisServiceUnavailable("Google certificate endpoint is unreachable") from exc
 
 
+class CachingTransport:
+    """Thread-safe bounded cache wrapper for successful GET cert fetches.
+
+    Honors ``Cache-Control: max-age`` when present (clamped to the maximum TTL)
+    and falls back to the default TTL otherwise. Only HTTP 200 GET responses
+    are cached; failures and non-200 responses are never cached.
+    """
+
+    def __init__(
+        self,
+        inner: Any,
+        *,
+        default_ttl_seconds: int = 3600,
+        max_ttl_seconds: int = 3600,
+        clock: Callable[[], float] | None = None,
+        max_entries: int = 8,
+    ) -> None:
+        """Initialize the cache around an inner transport.
+
+        Args:
+            inner: Underlying transport callable.
+            default_ttl_seconds: Fallback TTL when no max-age header is present.
+            max_ttl_seconds: Hard upper bound for any cached response TTL.
+            clock: Optional monotonic clock callable for tests.
+            max_entries: Maximum number of cached URL entries.
+        """
+        self._inner = inner
+        self._default_ttl = max(0, min(default_ttl_seconds, max_ttl_seconds))
+        self._max_ttl = max(0, max_ttl_seconds)
+        self._clock = clock if clock is not None else time.monotonic
+        self._max_entries = max(1, max_entries)
+        self._cache: dict[str, tuple[TransportResponse, float]] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _response_ttl(headers: Any, default_ttl: int, max_ttl: int) -> int:
+        """Derive a bounded TTL from Cache-Control max-age when present.
+
+        Args:
+            headers: Response headers mapping/object.
+            default_ttl: Fallback TTL in seconds.
+            max_ttl: Maximum accepted TTL in seconds.
+
+        Returns:
+            Non-negative TTL in seconds.
+        """
+        cache_control = None
+        if headers is not None and hasattr(headers, "get"):
+            cache_control = headers.get("cache-control")
+        if isinstance(cache_control, str):
+            for directive in cache_control.split(","):
+                name, separator, value = directive.strip().partition("=")
+                if separator and name.strip().lower() == "max-age":
+                    try:
+                        parsed = int(value.strip())
+                    except ValueError:
+                        break
+                    return max(0, min(parsed, max_ttl))
+        return default_ttl
+
+    def __call__(
+        self,
+        url: str,
+        method: str = "GET",
+        body: bytes | None = None,
+        headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> TransportResponse:
+        """Fetch a GET response through the cache or delegate to inner transport.
+
+        Args:
+            url: Request URL.
+            method: HTTP method; non-GET requests bypass the cache.
+            body: Optional body; non-None body bypasses the cache.
+            headers: Optional request headers.
+            timeout: Optional timeout passed to the inner transport.
+            kwargs: Additional inner transport arguments.
+
+        Returns:
+            Transport response.
+        """
+        cacheable = method.upper() == "GET" and body is None
+        now = self._clock()
+        if cacheable:
+            with self._lock:
+                entry = self._cache.get(url)
+                if entry is not None and entry[1] > now:
+                    return entry[0]
+                if entry is not None:
+                    self._cache.pop(url, None)
+        response = self._inner(
+            url,
+            method=method,
+            body=body,
+            headers=headers,
+            timeout=timeout,
+            **kwargs,
+        )
+        if cacheable and getattr(response, "status", None) == 200:
+            ttl = self._response_ttl(
+                getattr(response, "headers", None),
+                self._default_ttl,
+                self._max_ttl,
+            )
+            if ttl > 0:
+                stored_at = self._clock()
+                with self._lock:
+                    while len(self._cache) >= self._max_entries and url not in self._cache:
+                        oldest = min(
+                            self._cache,
+                            key=lambda key: self._cache[key][1],
+                        )
+                        self._cache.pop(oldest, None)
+                    self._cache[url] = (response, stored_at + ttl)
+        return response
+
+
 class GoogleIdTokenVerifier:
     """Verify Google ID tokens with ``google-auth`` and strict claim checks."""
 
@@ -204,20 +324,38 @@ class GoogleIdTokenVerifier:
         self,
         client_id: str,
         *,
-        transport: UrllibTransport | None = None,
+        transport: Any | None = None,
         clock_skew_seconds: int = 0,
         verify_function: Any | None = None,
+        certificate_cache_ttl_seconds: int = 3600,
+        certificate_cache_max_ttl_seconds: int = 3600,
+        certificate_cache_clock: Callable[[], float] | None = None,
+        certificate_cache_max_entries: int = 8,
     ) -> None:
-        """Configure audience and transport for ID-token verification.
+        """Configure audience, transport, and certificate cache.
 
         Args:
             client_id: Expected Google OAuth Web Client ID audience.
             transport: Optional HTTP transport for JWKS retrieval.
             clock_skew_seconds: Allowed clock skew for token timestamps.
             verify_function: Optional verification callable for offline tests.
+            certificate_cache_ttl_seconds: Default certificate cache TTL.
+            certificate_cache_max_ttl_seconds: Upper bound for cached TTL.
+            certificate_cache_clock: Optional clock callable for cache tests.
+            certificate_cache_max_entries: Maximum cached certificate URLs.
         """
         self._client_id = client_id
-        self._transport = transport if transport is not None else UrllibTransport()
+        base_transport = transport if transport is not None else UrllibTransport()
+        if isinstance(base_transport, CachingTransport):
+            self._transport = base_transport
+        else:
+            self._transport = CachingTransport(
+                base_transport,
+                default_ttl_seconds=certificate_cache_ttl_seconds,
+                max_ttl_seconds=certificate_cache_max_ttl_seconds,
+                clock=certificate_cache_clock,
+                max_entries=certificate_cache_max_entries,
+            )
         self._clock_skew_seconds = clock_skew_seconds
         self._verify_function = (
             verify_function if verify_function is not None else google_id_token.verify_oauth2_token

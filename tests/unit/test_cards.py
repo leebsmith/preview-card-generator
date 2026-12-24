@@ -265,3 +265,20 @@ def test_render_card_html_escapes_metadata() -> None:
 def test_invalid_base_url_is_rejected(card_draft: CardDraft) -> None:
     with pytest.raises(CardValidationError):
         card_html_url("ftp://ograph.blog", "alice", "demo")
+
+
+def test_pdf_cap_boundary_and_too_large_error_code() -> None:
+    from ograph.domain.cards import MAX_PDF_BYTES, PdfInfo, validate_pdf
+
+    assert MAX_PDF_BYTES == 20 * 1024 * 1024
+    prefix = b"%PDF-1.7\n"
+    exact = prefix + b"x" * (MAX_PDF_BYTES - len(prefix))
+    info = validate_pdf(exact)
+    assert isinstance(info, PdfInfo)
+    assert info.size_bytes == MAX_PDF_BYTES
+    with pytest.raises(CardValidationError) as excinfo:
+        validate_pdf(exact + b"y")
+    assert excinfo.value.code == "pdf_too_large"
+    with pytest.raises(CardValidationError) as excinfo:
+        validate_pdf(b"<html>not a pdf</html>")
+    assert excinfo.value.code == "invalid_pdf"

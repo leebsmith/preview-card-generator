@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class CreateCardRequest(BaseModel):
@@ -204,4 +204,276 @@ class ArtDeleteResponse(BaseModel):
     """
 
     deleted: ArtDeletedSummary
+    warnings: list[str] = Field(default_factory=list)
+
+
+class StagedPdfItem(BaseModel):
+    """One staged PDF object in the PDF Staging view.
+
+    Attributes:
+        card_slug: Staged card slug (stem).
+        file_url: Public staged PDF URL.
+        size_bytes: Object size.
+        generation: Storage generation used for delete preconditions.
+        collision: ``card_exists`` / ``dangling_pdf`` / ``None``.
+    """
+
+    card_slug: str
+    file_url: str
+    size_bytes: int
+    generation: int
+    collision: str | None = None
+
+
+class StagingListResponse(BaseModel):
+    """Response for ``GET /api/staging``.
+
+    Attributes:
+        staged_pdfs: Alphabetical staged PDF items.
+    """
+
+    staged_pdfs: list[StagedPdfItem]
+
+
+class StagedPdfUploadResponse(BaseModel):
+    """Response for ``POST /api/staging``.
+
+    Attributes:
+        staged_pdf: Newly staged PDF item.
+    """
+
+    staged_pdf: StagedPdfItem
+
+
+class StagingDeleteRequest(BaseModel):
+    """JSON request body for deleting a staged PDF.
+
+    Attributes:
+        card_slug: Staged card slug.
+        expected_generation: Required generation observed by the client.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    card_slug: str
+    expected_generation: int
+
+    @field_validator("expected_generation", mode="before")
+    @classmethod
+    def reject_bool_generation(cls, value: object) -> object:
+        """Reject booleans for ``expected_generation``.
+
+        Args:
+            value: Raw field value.
+
+        Returns:
+            Unchanged value when not boolean.
+
+        Raises:
+            ValueError: If a boolean was supplied.
+        """
+        if isinstance(value, bool):
+            raise ValueError("expected_generation must be an integer")
+        return value
+
+
+class StagedPdfDeletedSummary(BaseModel):
+    """Deleted staged PDF summary.
+
+    Attributes:
+        card_slug: Deleted staged card slug.
+        file_url: Deleted staged PDF URL.
+    """
+
+    card_slug: str
+    file_url: str
+
+
+class StagingDeleteResponse(BaseModel):
+    """Response for ``POST /api/staging/delete``.
+
+    Attributes:
+        deleted: Deleted staged summary.
+        warnings: Non-fatal warnings.
+    """
+
+    deleted: StagedPdfDeletedSummary
+    warnings: list[str] = Field(default_factory=list)
+
+
+class CardListItem(BaseModel):
+    """One card row in ``GET /api/cards``.
+
+    Attributes:
+        card_slug: Card HTML stem.
+        card_url: Public card HTML URL.
+        pdf_url: Public PDF URL, or ``None`` when no PDF exists.
+        has_pdf: Whether a paired content PDF exists.
+        status: ``Live`` or ``Incomplete``.
+        pdf_generation: Paired PDF generation, or ``None`` when incomplete.
+    """
+
+    card_slug: str
+    card_url: str
+    pdf_url: str | None
+    has_pdf: bool
+    status: str
+    pdf_generation: int | None
+
+
+class DanglingPdfItem(BaseModel):
+    """One dangling content PDF in namespace notices.
+
+    Attributes:
+        card_slug: Content PDF stem.
+        pdf_url: Public PDF URL.
+        pdf_generation: Generation used for cleanup precondition.
+    """
+
+    card_slug: str
+    pdf_url: str
+    pdf_generation: int
+
+
+class CardsListResponse(BaseModel):
+    """Response for ``GET /api/cards``.
+
+    Attributes:
+        cards: Alphabetical card rows.
+        dangling_pdfs: Content PDFs without matching card HTML.
+        incomplete_cards: Card slugs lacking a content PDF.
+    """
+
+    cards: list[CardListItem]
+    dangling_pdfs: list[DanglingPdfItem]
+    incomplete_cards: list[str]
+
+
+class DeleteCardRequest(BaseModel):
+    """JSON request body for ``POST /api/cards/delete``.
+
+    Attributes:
+        card_slug: Card slug to delete.
+        expected_pdf_generation: Expected paired PDF generation guard.
+        expected_pdf_absent: Require paired PDF absence (Incomplete card guard).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    card_slug: str
+    expected_pdf_generation: int | None = None
+    expected_pdf_absent: bool = False
+
+    @field_validator("expected_pdf_generation", mode="before")
+    @classmethod
+    def reject_bool_generation(cls, value: object) -> object:
+        """Reject booleans for ``expected_pdf_generation``.
+
+        Args:
+            value: Raw field value.
+
+        Returns:
+            Unchanged value when not boolean.
+
+        Raises:
+            ValueError: If a boolean was supplied.
+        """
+        if isinstance(value, bool):
+            raise ValueError("expected_pdf_generation must be an integer")
+        return value
+
+    @model_validator(mode="after")
+    def reject_conflicting_pdf_guards(self) -> DeleteCardRequest:
+        """Reject combining ``expected_pdf_absent`` with a generation guard.
+
+        Returns:
+            The validated request.
+
+        Raises:
+            ValueError: If both guards are supplied.
+        """
+        if self.expected_pdf_absent and self.expected_pdf_generation is not None:
+            raise ValueError("expected_pdf_absent cannot be combined with expected_pdf_generation")
+        return self
+
+
+class DeletedCardSummary(BaseModel):
+    """Deleted card summary.
+
+    Attributes:
+        card_slug: Deleted card slug.
+        card_url: Public card URL.
+        pdf_url: Public paired PDF URL.
+    """
+
+    card_slug: str
+    card_url: str
+    pdf_url: str
+
+
+class DeleteCardResponse(BaseModel):
+    """Response for ``POST /api/cards/delete``.
+
+    Attributes:
+        deleted: Deleted card summary.
+        warnings: Non-fatal warnings.
+    """
+
+    deleted: DeletedCardSummary
+    warnings: list[str] = Field(default_factory=list)
+
+
+class DanglingPdfCleanupRequest(BaseModel):
+    """JSON request body for dangling-PDF cleanup.
+
+    Attributes:
+        card_slug: Dangling PDF stem.
+        expected_pdf_generation: Required listed generation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    card_slug: str
+    expected_pdf_generation: int
+
+    @field_validator("expected_pdf_generation", mode="before")
+    @classmethod
+    def reject_bool_generation(cls, value: object) -> object:
+        """Reject booleans for ``expected_pdf_generation``.
+
+        Args:
+            value: Raw field value.
+
+        Returns:
+            Unchanged value when not boolean.
+
+        Raises:
+            ValueError: If a boolean was supplied.
+        """
+        if isinstance(value, bool):
+            raise ValueError("expected_pdf_generation must be an integer")
+        return value
+
+
+class DanglingPdfDeletedSummary(BaseModel):
+    """Deleted dangling PDF summary.
+
+    Attributes:
+        card_slug: Deleted stem.
+        pdf_url: Deleted public PDF URL.
+    """
+
+    card_slug: str
+    pdf_url: str
+
+
+class DanglingPdfCleanupResponse(BaseModel):
+    """Response for dangling-PDF cleanup.
+
+    Attributes:
+        deleted: Deleted dangling PDF summary.
+        warnings: Non-fatal warnings.
+    """
+
+    deleted: DanglingPdfDeletedSummary
     warnings: list[str] = Field(default_factory=list)

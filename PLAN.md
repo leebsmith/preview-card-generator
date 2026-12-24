@@ -80,6 +80,11 @@ This is the approved milestone-level roadmap from scaffold to v1. Exact filename
 * **Boundaries & Contracts Introduced:**
   * `docs/contracts/gcs.md` and real GCS/Cloudflare adapter implementations alongside existing offline fakes.
   * Account deletion flow in `domain/`, `api/`, and `static/` (with confirmation flow per `docs/ui_design.md`) and failure-injection tests ensuring no orphaned user objects remain.
+* **Work:**
+  * In `src/ograph/adapters/api/routes/staging.py`, move synchronous `storage.head()`, `storage.write()`, and `_staged_items()` calls out of `async def upload_staging` into a worker thread before wiring real GCS network latency, and reduce `_read_bounded_pdf` peak buffering (`chunks` plus `b"".join(chunks)`) for concurrent 20 MiB uploads.
+  * In `upload_staging`, turn a post-write `_staged_items()` failure into a non-fatal fallback returning the written object's metadata (`info`) so a listing hiccup after `storage.write()` does not return HTTP 500, and wrap non-precondition `StorageError` from `storage.write()` into `ApiError(500, "storage_failure", ...)` consistently with `storage.head()`.
+  * In `execute_cleanup_plan()` (`src/ograph/adapters/gcs.py`), map `StoragePreconditionFailed` on `DeleteObject` to specific conflict codes (e.g., `staged_pdf_changed` / `pdf_changed`) instead of generic `"conflict"`.
+  * Before wiring live GCS bucket access, decide whether `delete_card` and `cleanup_dangling_pdf` (`src/ograph/adapters/api/routes/cards.py`) should allow single-segment legacy non-strict stems (matching `GET /api/cards`'s `listing_card_url()` and Card Art's `validate_art_delete_filename()`) or stay strict `validate_slug()`.
 * **Risks Retired:** Incomplete account teardown (including staged files) and drift between fake and real cloud adapter interfaces.
 * **Verification:** `make test` passes offline; real adapter contracts verified against `docs/contracts/` + local browser walkthrough.
 
@@ -89,6 +94,7 @@ This is the approved milestone-level roadmap from scaffold to v1. Exact filename
 * **Work:**
   * Containerize with Python 3.13 + pinned `pip` requirements (`Dockerfile`).
   * Deploy to Cloud Run with scoped service account and environment secrets.
+  * Size Cloud Run RAM and request concurrency for 20 MiB PDF uploads alongside Starlette's `SpooledTemporaryFile` (1 MiB in-memory threshold before disk spooling) and the upload read buffer (per the note in `src/ograph/adapters/api/routes/staging.py`).
 * **Verification (Manual / Post-Deploy):**
   * Foreign previewer (run manually): `make -C ~/Development/preview-card-previewer run`
   * Live previewer check: `/api/inspect?card=<user>/cards/<card>&refresh=1` → zero `FAIL`/`WARN`.

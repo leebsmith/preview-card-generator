@@ -18,12 +18,7 @@
         <div id="gis-signin-container" class="gis-container"></div>
         <p class="helper-text">Access is restricted to allowlisted Google accounts.</p>
         <div class="alert alert-warning" role="alert" x-show="hasAuthAlert" x-text="authAlert"></div>
-        <button
-          type="button"
-          class="button"
-          x-show="hasAuthAlert"
-          x-on:click="retrySignIn"
-        >
+        <button type="button" class="button" x-show="hasAuthAlert" x-on:click="retrySignIn">
           Retry sign-in
         </button>
         <div class="text-muted" role="status" aria-live="polite" x-show="hasAuthStatus" x-text="authStatus"></div>
@@ -42,14 +37,7 @@
         <div class="header-actions">
           <span class="identity-chip identity-desktop" x-text="identityDesktop"></span>
           <span class="identity-chip identity-mobile" x-text="identityMobile"></span>
-          <button
-            type="button"
-            class="button"
-            x-on:click="signOut"
-            x-bind:disabled="busy"
-          >
-            Sign out
-          </button>
+          <button type="button" class="button" x-on:click="signOut" x-bind:disabled="busy">Sign out</button>
           <button
             id="nav-toggle"
             type="button"
@@ -81,14 +69,397 @@
         <div class="alert alert-error" role="alert" x-show="hasAuthAlert" x-text="authAlert"></div>
         <div class="text-muted" role="status" aria-live="polite" x-show="hasAuthStatus" x-text="authStatus"></div>
 
-        <section id="cards-view" x-show="routeIsCards">
-          <h2>Cards</h2>
-          <div class="card-panel">
-            <p class="text-muted">Card listing and creation will be available in a later milestone.</p>
+        <section id="cards-view" x-show="routeIsCards" x-data="cardsView">
+          <div class="inline-actions">
+            <h2 id="cards-heading" tabindex="-1">Cards</h2>
+            <button
+              type="button"
+              class="button button-primary"
+              x-on:click="toggleCreatePanel"
+            >
+              Create card
+            </button>
+          </div>
+          <div class="alert alert-error" role="alert" x-show="hasError">
+            <span x-text="error"></span>
+            <button type="button" class="button" x-on:click="clearError">Dismiss</button>
+          </div>
+          <div class="alert alert-warning" role="alert" x-show="hasWarning">
+            <span x-text="warning"></span>
+            <button type="button" class="button" x-on:click="clearWarning">Dismiss</button>
+          </div>
+          <div class="text-muted" role="status" aria-live="polite" x-show="hasStatus" x-text="status"></div>
+          <div class="text-muted" role="status" aria-live="polite" x-show="loading">Loading cards…</div>
+          <input
+            class="fallback-input"
+            type="text"
+            readonly
+            aria-label="Link fallback value"
+            x-show="copyFallbackVisible"
+            x-bind:value="copyFallbackUrl"
+          />
+          <div class="alert alert-error" role="alert" x-show="copyFallbackVisible" x-text="copyError"></div>
+
+          <div class="card-panel stack-4" id="create-card-panel" x-show="createOpen">
+            <div class="inline-actions">
+              <h3 id="cards-create-heading" tabindex="-1">Create card</h3>
+              <button type="button" class="button" x-on:click="closeCreatePanel">Close</button>
+            </div>
+            <div class="stack-4" x-show="createSuccess">
+              <h3 id="cards-create-success-heading" tabindex="-1">Card published</h3>
+              <p class="helper-text url-wrap" x-text="createdCardUrl"></p>
+              <p class="helper-text url-wrap" x-text="createdPdfUrl"></p>
+              <div class="inline-actions">
+                <button type="button" class="button" x-on:click="copyCreatedCardUrl">
+                  Copy live card URL
+                </button>
+                <a
+                  class="button"
+                  x-bind:href="createdCardUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open card
+                </a>
+                <a
+                  class="button"
+                  x-bind:href="createdPdfUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open PDF
+                </a>
+                <a class="button" href="#/staging" x-on:click="closeCreatePanel">PDF Staging</a>
+                <a class="button" href="#/cards" x-on:click="closeCreatePanel">Cards</a>
+              </div>
+              <div class="alert alert-warning" role="alert" x-show="hasCreateWarnings">
+                <template x-for="warningText in createWarnings" x-bind:key="warningText">
+                  <p x-text="warningText"></p>
+                </template>
+              </div>
+            </div>
+
+            <div class="stack-4" x-show="createFormVisible">
+              <div class="field-row">
+                <label for="create-staged-select">Staged PDF</label>
+                <select
+                  id="create-staged-select"
+                  x-model="selectedStagedSlug"
+                  x-on:change="handleStagedSelect"
+                  aria-describedby="create-staged-help"
+                >
+                  <option value="">Select a staged PDF</option>
+                  <template x-for="opt in stagedOptions" x-bind:key="opt.cardSlug">
+                    <option x-bind:value="opt.cardSlug" x-text="opt.label"></option>
+                  </template>
+                </select>
+              </div>
+              <p class="helper-text" id="create-staged-help">
+                The PDF you uploaded in PDF Staging. On publish it becomes this card's linked PDF
+                and is removed from staging.
+              </p>
+              <p class="helper-text" x-show="stagedEmpty">
+                Upload a PDF in <a href="#/staging" x-on:click="closeCreatePanel">PDF Staging</a> first.
+              </p>
+              <div class="field-row">
+                <span class="helper-text">Card slug</span>
+                <span x-show="previewVisible" x-text="selectedStagedSlug"></span>
+                <span class="text-muted" x-show="previewUnavailable">Select a staged PDF above</span>
+              </div>
+              <p class="helper-text" id="create-slug-help">
+                Public card path is cards/&lt;card_slug&gt;.html. The slug comes from the staged PDF
+                and cannot be changed here.
+              </p>
+              <p class="helper-text url-wrap" x-show="previewVisible">
+                Public card URL (the link you will share): <span x-text="cardUrlPreview"></span>
+              </p>
+              <div class="field-row">
+                <label for="create-art-select">Card art</label>
+                <select
+                  id="create-art-select"
+                  x-model="selectedArtFilename"
+                  x-on:change="handleArtSelect"
+                  aria-describedby="create-art-help"
+                >
+                  <option value="">Select owned art</option>
+                  <template x-for="opt in artOptions" x-bind:key="opt.filename">
+                    <option x-bind:value="opt.filename" x-text="opt.label"></option>
+                  </template>
+                </select>
+              </div>
+              <p class="helper-text" id="create-art-help">
+                The preview image shown in social cards. Choose an image already uploaded in
+                Card Art (1200×630 recommended).
+              </p>
+              <p class="helper-text" x-show="artEmpty">
+                Upload art in <a href="#/card-art" x-on:click="closeCreatePanel">Card Art</a> first.
+              </p>
+              <template x-if="selectedArtPreviewVisible">
+                <div class="art-thumb-wrap">
+                  <img class="art-thumb" x-bind:src="selectedArtUrl" alt="Selected card art preview" />
+                  <span class="art-thumb-fallback">Preview unavailable</span>
+                </div>
+              </template>
+              <div class="field-row">
+                <label for="create-title-input">Title</label>
+                <input
+                  id="create-title-input"
+                  type="text"
+                  x-model="title"
+                  x-on:input="handleCreateFieldInput"
+                  aria-describedby="create-title-help"
+                  placeholder="e.g. Smoke Test Card"
+                />
+              </div>
+              <p class="helper-text" id="create-title-help">
+                Headline shown on social previews (og:title).
+              </p>
+              <div class="field-row">
+                <label for="create-description-input">Description</label>
+                <textarea
+                  id="create-description-input"
+                  x-model="description"
+                  x-on:input="handleDescriptionInput"
+                  aria-describedby="create-description-help create-description-counter"
+                  placeholder="Short summary shown in social previews"
+                ></textarea>
+                <span class="helper-text" id="create-description-counter" x-text="descriptionCounter"></span>
+              </div>
+              <p class="helper-text" id="create-description-help">
+                Short summary shown below the headline in social previews. Maximum 200 characters.
+              </p>
+              <div class="field-row">
+                <label for="create-alt-input">Image alt text</label>
+                <input
+                  id="create-alt-input"
+                  type="text"
+                  x-model="imageAlt"
+                  x-on:input="handleCreateFieldInput"
+                  aria-describedby="create-alt-help"
+                  placeholder="e.g. Teal and orange abstract brushstrokes"
+                />
+              </div>
+              <p class="helper-text" id="create-alt-help">
+                Describes the preview image for screen readers and social platforms (for example,
+                "Teal and orange abstract brushstrokes").
+              </p>
+              <div class="alert alert-error" role="alert" x-show="hasCreateError" x-text="createError"></div>
+              <p x-show="danglingLinkVisible">
+                <a href="#/cards" x-on:click="closeCreatePanel">Review Cards → Namespace notices</a>
+              </p>
+              <div class="inline-actions">
+                <button
+                  type="button"
+                  class="button button-primary"
+                  x-on:click="submitCreateCard"
+                  x-bind:disabled="createDisabled"
+                  x-bind:aria-busy="createAriaBusy"
+                >
+                  Publish card
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-panel" x-show="noticesVisible">
+            <h3>Namespace notices</h3>
+            <div x-show="hasDanglingRows">
+              <h4>Dangling PDFs</h4>
+              <p class="helper-text">Dangling PDFs block publishing for their card_slug until cleaned up.</p>
+              <template x-for="item in danglingRows" x-bind:key="item.cardSlug">
+                <div class="notice-row inline-actions">
+                  <span x-text="item.cardSlug"></span>
+                  <a
+                    class="button"
+                    x-bind:href="item.pdfUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open PDF
+                  </a>
+                  <button
+                    type="button"
+                    class="button button-danger"
+                    x-on:click="openCleanupModal"
+                    x-bind:data-slug="item.cardSlug"
+                  >
+                    Clean up PDF
+                  </button>
+                </div>
+              </template>
+            </div>
+            <div x-show="hasIncompleteNotices">
+              <h4>Incomplete cards</h4>
+              <template x-for="item in incompleteNotices" x-bind:key="item.cardSlug">
+                <p>
+                  <a
+                    x-bind:href="item.href"
+                    x-bind:data-target="item.targetId"
+                    x-on:click="jumpToCard"
+                    x-text="item.cardSlug"
+                  ></a>
+                </p>
+              </template>
+            </div>
+          </div>
+
+          <div class="card-panel" x-show="emptyCardsVisible">
+            <p class="text-muted">No cards yet. Create one from a staged PDF and owned card art.</p>
+          </div>
+
+          <div class="card-list" x-show="hasAnyCards">
+            <template x-for="item in cardRows" x-bind:key="item.cardSlug">
+              <article class="card-panel stack-2" x-bind:id="item.rowId" tabindex="-1">
+                <div class="inline-actions">
+                  <h3 x-text="item.cardSlug"></h3>
+                  <span class="status-pill status-live" x-show="item.isLive" x-text="item.statusLabel"></span>
+                  <span class="status-pill status-warning" x-show="item.isIncomplete" x-text="item.statusLabel"></span>
+                </div>
+                <p
+                  class="helper-text url-ellipsis"
+                  x-bind:title="item.cardUrl"
+                  x-text="item.displayPath"
+                ></p>
+                <div class="inline-actions">
+                  <button
+                    type="button"
+                    class="button"
+                    x-on:click="copyCardLink"
+                    x-bind:data-slug="item.cardSlug"
+                  >
+                    Copy card link
+                  </button>
+                  <a
+                    class="button"
+                    x-bind:href="item.cardUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open card
+                  </a>
+                  <a
+                    class="button"
+                    x-show="item.hasPdf"
+                    x-bind:href="item.pdfUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open PDF
+                  </a>
+                  <button type="button" class="button" x-show="item.isIncomplete" disabled>
+                    Open PDF
+                  </button>
+                  <button
+                    type="button"
+                    class="button button-danger"
+                    x-on:click="openDeleteModal"
+                    x-bind:data-slug="item.cardSlug"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </article>
+            </template>
+          </div>
+
+          <div
+            id="cards-delete-modal"
+            class="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cards-delete-title"
+            x-show="deleteModalOpen"
+          >
+            <div class="modal-card stack-4">
+              <h2 id="cards-delete-title">Delete card?</h2>
+              <p><strong x-text="deleteSlug"></strong></p>
+              <p class="helper-text url-wrap" x-text="deleteCardUrl"></p>
+              <p class="helper-text url-wrap" x-show="deletePdfUrl" x-text="deletePdfUrl"></p>
+              <p class="alert alert-warning" x-show="deleteIsIncomplete" x-text="deleteModalWarning"></p>
+              <p>
+                This permanently deletes the card HTML and, when present, its linked content
+                PDF. It cannot be undone. The PDF is not returned to PDF Staging. Card art is
+                never deleted. Cache purge is best-effort; a purge failure appears as a warning
+                after deletion.
+              </p>
+              <div class="alert alert-error" role="alert" x-show="hasDeleteModalError" x-text="deleteModalError"></div>
+              <div class="inline-actions">
+                <button id="cards-delete-cancel" type="button" class="button" x-on:click="closeDeleteModal">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="button button-danger"
+                  x-on:click="confirmDeleteCard"
+                  x-bind:disabled="deleteModalBusy"
+                >
+                  Delete card
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            id="cards-cleanup-modal"
+            class="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cards-cleanup-title"
+            x-show="cleanupModalOpen"
+          >
+            <div class="modal-card stack-4">
+              <h2 id="cards-cleanup-title">Clean up dangling PDF?</h2>
+              <p><strong x-text="cleanupSlug"></strong></p>
+              <p class="helper-text url-wrap" x-text="cleanupUrl"></p>
+              <p>
+                Deletes only content/&lt;card_slug&gt;.pdf with a generation precondition and
+                purges the PDF URL. Card HTML and card art are never touched.
+              </p>
+              <div class="alert alert-error" role="alert" x-show="hasCleanupModalError" x-text="cleanupModalError"></div>
+              <div class="inline-actions">
+                <button id="cards-cleanup-cancel" type="button" class="button" x-on:click="closeCleanupModal">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="button button-danger"
+                  x-on:click="confirmCleanupDangling"
+                  x-bind:disabled="cleanupModalBusy"
+                >
+                  Clean up PDF
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            id="cards-copy-modal"
+            class="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cards-copy-title"
+            x-show="copyModalOpen"
+          >
+            <div class="modal-card stack-4">
+              <h2 id="cards-copy-title">Copy incomplete card link?</h2>
+              <p>
+                This card has no paired PDF. Social previews will be missing their linked
+                PDF target. Copy anyway?
+              </p>
+              <p class="helper-text url-wrap" x-text="copyUrl"></p>
+              <div class="inline-actions">
+                <button id="cards-copy-cancel" type="button" class="button" x-on:click="closeCopyModal">
+                  Cancel
+                </button>
+                <button type="button" class="button" x-on:click="confirmCopyCardLink">
+                  Copy link anyway
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
-        <section id="card-art-view" x-show="routeIsCardArt">
+        <section id="card-art-view" x-show="routeIsCardArt" x-data="cardArtView">
           <h2 id="card-art-heading" tabindex="-1">Card Art</h2>
           <p class="helper-text">Uploaded art cannot be replaced or overwritten in v1.</p>
           <div class="alert alert-error" role="alert" x-show="artHasError">
@@ -105,12 +476,7 @@
             <h3>Upload art</h3>
             <div class="field-row">
               <label for="art-file-input">Choose image</label>
-              <input
-                id="art-file-input"
-                type="file"
-                accept=".png,.jpg,.jpeg,.webp"
-                aria-label="Choose card art image"
-              />
+              <input id="art-file-input" type="file" accept=".png,.jpg,.jpeg,.webp" aria-label="Choose card art image" />
             </div>
             <div class="field-row">
               <label for="art-filename-input">Target filename</label>
@@ -120,8 +486,14 @@
                 x-model="artFilename"
                 x-on:input="handleArtFilenameInput"
                 aria-label="Target art filename"
+                aria-describedby="art-filename-help"
+                placeholder="e.g. smoke-test.png"
               />
             </div>
+            <p class="helper-text" id="art-filename-help">
+              Filename under card_art/; immutable after upload. Must end with .png, .jpg, .jpeg,
+              or .webp and match the image format.
+            </p>
             <p class="helper-text">
               1200×630 target; PNG/JPEG/WEBP; min 600x315; aspect ratio 1.80–2.05;
               maximum 5 MiB (5,242,880 bytes).
@@ -151,20 +523,10 @@
 
           <div class="art-toolbar inline-actions">
             <label class="field-row">
-              <input
-                type="checkbox"
-                x-model="artFilterOrphansOnly"
-                x-on:change="applyArtFilter"
-              />
+              <input type="checkbox" x-model="artFilterOrphansOnly" x-on:change="applyArtFilter" />
               Orphans only
             </label>
-            <button
-              id="art-refresh-button"
-              type="button"
-              class="button"
-              x-on:click="loadArt"
-              x-bind:disabled="artLoading"
-            >
+            <button id="art-refresh-button" type="button" class="button" x-on:click="loadArt" x-bind:disabled="artLoading">
               Refresh
             </button>
             <span class="text-muted" x-text="artOrphanSummaryText"></span>
@@ -176,9 +538,7 @@
           <div class="card-panel" x-show="artEmptyNoOrphans">
             <p class="text-muted">No orphan art.</p>
           </div>
-          <div class="text-muted" role="status" aria-live="polite" x-show="artLoading">
-            Loading card art…
-          </div>
+          <div class="text-muted" role="status" aria-live="polite" x-show="artLoading">Loading card art…</div>
 
           <div class="art-list" x-show="artHasVisibleItems">
             <template x-for="item in artVisibleItems" x-bind:key="item.filename">
@@ -195,12 +555,7 @@
                 </p>
                 <p class="helper-text" x-show="item.hasReferences" x-text="item.referencedByLabel"></p>
                 <div class="inline-actions">
-                  <button
-                    type="button"
-                    class="button"
-                    x-on:click="copyArtUrl"
-                    x-bind:data-url="item.url"
-                  >
+                  <button type="button" class="button" x-on:click="copyArtUrl" x-bind:data-url="item.url">
                     Copy image URL
                   </button>
                   <button
@@ -226,57 +581,221 @@
             x-bind:value="artCopyFallbackUrl"
           />
           <div class="alert alert-error" role="alert" x-show="artCopyFallbackVisible" x-text="artCopyError"></div>
-        </section>
 
-        <section id="staging-view" x-show="routeIsStaging">
-          <h2>PDF Staging</h2>
-          <div class="card-panel">
-            <p class="text-muted">PDF staging and upload will be available in a later milestone.</p>
+          <div
+            id="art-delete-modal"
+            class="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="art-delete-title"
+            x-show="artModalOpen"
+          >
+            <div class="modal-card stack-4">
+              <h2 id="art-delete-title">Delete art?</h2>
+              <p><strong x-text="artModalFilename"></strong></p>
+              <p class="helper-text url-wrap" x-text="artModalUrl"></p>
+              <p>
+                This permanently deletes the art file. This cannot be undone. Cache purge is
+                best-effort; a purge failure will appear as a warning.
+              </p>
+              <div class="alert alert-error" role="alert" x-show="artModalHasError" x-text="artModalError"></div>
+              <div class="inline-actions">
+                <button id="art-modal-cancel" type="button" class="button" x-on:click="closeArtModal">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="button button-danger"
+                  x-on:click="confirmArtDelete"
+                  x-bind:disabled="artModalDeleting"
+                >
+                  Delete art
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
-        <section id="account-view" x-show="routeIsAccount">
+        <section id="staging-view" x-show="routeIsStaging" x-data="stagingView">
+          <h2 id="staging-heading" tabindex="-1">PDF Staging</h2>
+          <div class="alert alert-warning" role="alert">
+            v1 staged PDFs are publicly readable by URL if guessed; do not upload sensitive
+            documents. Private per-user staging is planned post-v1.
+          </div>
+          <div class="alert alert-error" role="alert" x-show="hasError">
+            <span x-text="error"></span>
+            <button type="button" class="button" x-on:click="clearError">Dismiss</button>
+          </div>
+          <div class="alert alert-warning" role="alert" x-show="hasWarning">
+            <span x-text="warning"></span>
+            <button type="button" class="button" x-on:click="clearWarning">Dismiss</button>
+          </div>
+          <div class="text-muted" role="status" aria-live="polite" x-show="hasStatus" x-text="status"></div>
+          <div class="text-muted" role="status" aria-live="polite" x-show="loading">Loading PDF Staging…</div>
+
+          <div class="card-panel stack-4">
+            <h3>Upload staged PDF</h3>
+            <div class="field-row">
+              <label for="staging-file-input">Choose PDF</label>
+              <input id="staging-file-input" type="file" accept=".pdf" aria-label="Choose PDF to stage" />
+            </div>
+            <p class="helper-text" x-show="fileName">
+              <span x-text="fileName"></span> · <span x-text="fileSizeLabel"></span>
+            </p>
+            <div class="field-row">
+              <label for="staging-slug-input">Card slug (card_slug)</label>
+              <input
+                id="staging-slug-input"
+                type="text"
+                x-model="cardSlug"
+                x-on:input="handleSlugInput"
+                aria-label="Staged card slug"
+                aria-describedby="staging-slug-help"
+                placeholder="e.g. smoke-test"
+              />
+            </div>
+            <p class="helper-text" id="staging-slug-help">
+              Lowercase letters, digits, and hyphens only; used in the card URL and filename.
+            </p>
+            <p class="helper-text">
+              Maximum 20 MiB (20,971,520 bytes); PDF must start with %PDF-.
+            </p>
+            <p class="helper-text" x-show="targetKeyVisible">
+              Target staging key: <span x-text="targetKey"></span>
+            </p>
+            <div class="alert alert-error" role="alert" x-show="hasPreflightError" x-text="preflightErrorText"></div>
+            <p x-show="collisionVisible">
+              <a href="#/cards" x-on:click="closeDrawer">Open Cards and namespace notices</a>
+            </p>
+            <div class="alert alert-error" role="alert" x-show="hasUploadError" x-text="uploadError"></div>
+            <div class="inline-actions">
+              <button
+                type="button"
+                class="button button-primary"
+                x-on:click="uploadStaging"
+                x-bind:disabled="uploadDisabled"
+                x-bind:aria-busy="uploadAriaBusy"
+              >
+                Upload staged PDF
+              </button>
+            </div>
+          </div>
+
+          <div class="card-panel" x-show="emptyVisible">
+            <p class="text-muted">No staged PDFs yet.</p>
+          </div>
+
+          <div class="card-list" x-show="hasItems">
+            <template x-for="item in visibleItems" x-bind:key="item.cardSlug">
+              <article class="card-panel stack-2">
+                <div class="inline-actions">
+                  <h3 x-text="item.cardSlug"></h3>
+                  <span class="status-pill status-warning" x-show="item.hasCollision" x-text="item.collisionLabel"></span>
+                </div>
+                <p
+                  class="helper-text url-ellipsis"
+                  x-bind:title="item.fileUrl"
+                  x-text="item.displayPath"
+                ></p>
+                <p class="helper-text" x-text="item.sizeLabel"></p>
+                <div class="inline-actions">
+                  <a
+                    class="button"
+                    x-bind:href="item.fileUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open PDF
+                  </a>
+                  <button
+                    type="button"
+                    class="button button-primary"
+                    x-on:click="useForCard"
+                    x-bind:data-slug="item.cardSlug"
+                    x-bind:disabled="item.useDisabled"
+                  >
+                    Use for card
+                  </button>
+                  <button
+                    type="button"
+                    class="button button-danger"
+                    x-on:click="openDeleteModal"
+                    x-bind:data-slug="item.cardSlug"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </article>
+            </template>
+          </div>
+
+          <div
+            id="staging-delete-modal"
+            class="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="staging-delete-title"
+            x-show="modalOpen"
+          >
+            <div class="modal-card stack-4">
+              <h2 id="staging-delete-title">Delete staged PDF?</h2>
+              <p><strong x-text="modalSlug"></strong></p>
+              <p class="helper-text url-wrap" x-text="modalUrl"></p>
+              <p>
+                Permanently removes only the staged copy; published cards are unaffected.
+                Cache purge is best-effort.
+              </p>
+              <div class="alert alert-error" role="alert" x-show="hasModalError" x-text="modalError"></div>
+              <div class="inline-actions">
+                <button id="staging-modal-cancel" type="button" class="button" x-on:click="closeDeleteModal">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="button button-danger"
+                  x-on:click="confirmDelete"
+                  x-bind:disabled="modalBusy"
+                >
+                  Delete staged PDF
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="account-view" x-show="routeIsAccount" x-data="accountView">
           <h2>Account</h2>
           <div class="card-panel stack-4">
             <dl>
               <dt>Verified email</dt>
               <dd x-text="email"></dd>
               <dt>Namespace slug</dt>
-              <dd class="field-row">
-                <span x-text="namespaceSlug"></span>
-                <button type="button" class="button" x-on:click="copyNamespaceSlug">
-                  Copy slug
-                </button>
-              </dd>
+              <dd><span x-text="namespaceSlug"></span></dd>
               <dt>Public namespace URL prefix</dt>
-              <dd x-text="namespaceUrlPrefix"></dd>
+              <dd class="url-wrap" x-text="namespaceUrlPrefix"></dd>
               <dt>Allowlist status</dt>
               <dd><span class="status-pill status-live" x-text="allowlistStatus"></span></dd>
             </dl>
             <p class="helper-text">
               Public URLs use your namespace slug rather than your email address.
             </p>
-            <input
-              class="fallback-input"
-              type="text"
-              readonly
-              aria-label="Namespace slug fallback value"
-              x-show="copyFallbackVisible"
-              x-bind:value="namespaceSlug"
-            />
-            <div class="alert alert-error" role="alert" x-show="copyFallbackVisible" x-text="copyError"></div>
+
             <div class="card-panel">
-              <h3>Namespace diagnostics</h3>
+              <h3>Asset summary</h3>
               <p>
                 <span x-show="artLoading">Loading…</span>
-                <a href="#/card-art" x-show="artOrphanCountAvailable" x-on:click="closeDrawer">
-                  <span x-text="artOrphanSummaryText"></span> — open Card Art
+                <a href="#/card-art" x-show="artReady">
+                  <span x-text="artSummaryText"></span> — open Card Art
                 </a>
-                <span class="text-muted" x-show="artOrphanCountUnavailable">
-                  Orphan art count unavailable
-                </span>
+                <span class="text-muted" x-show="artUnavailable">Orphan art count unavailable</span>
               </p>
-              <p class="text-muted">Card diagnostics will be available in a later milestone.</p>
+              <p>
+                <span x-show="cardsLoading">Loading…</span>
+                <a href="#/cards" x-show="cardsReady">
+                  <span x-text="cardsSummaryText"></span> — open Cards
+                </a>
+                <span class="text-muted" x-show="cardsUnavailable">Card diagnostics unavailable</span>
+              </p>
             </div>
             <button type="button" class="button button-danger" disabled>
               Delete account (available in a later milestone)
@@ -286,47 +805,13 @@
       </main>
     </div>
 
-    <div
-      id="art-delete-modal"
-      class="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="art-delete-title"
-      x-show="artModalOpen"
-    >
-      <div class="modal-card stack-4">
-        <h2 id="art-delete-title">Delete art?</h2>
-        <p><strong x-text="artModalFilename"></strong></p>
-        <p class="helper-text" x-text="artModalUrl"></p>
-        <p>
-          This permanently deletes the art file. This cannot be undone. Cache purge is
-          best-effort; a purge failure will be shown as a warning.
-        </p>
-        <div class="alert alert-error" role="alert" x-show="artModalHasError" x-text="artModalError"></div>
-        <div class="inline-actions">
-          <button
-            id="art-modal-cancel"
-            type="button"
-            class="button"
-            x-on:click="closeArtModal"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            class="button button-danger"
-            x-on:click="confirmArtDelete"
-            x-bind:disabled="artModalDeleting"
-          >
-            Delete art
-          </button>
-        </div>
-      </div>
-    </div>
-
     <script defer src="/static/js/api.js"></script>
     <script defer src="/static/js/gis.js"></script>
     <script defer src="/static/js/art.js"></script>
+    <script defer src="/static/js/views/card-art.js"></script>
+    <script defer src="/static/js/views/staging.js"></script>
+    <script defer src="/static/js/views/cards.js"></script>
+    <script defer src="/static/js/views/account.js"></script>
     <script defer src="/static/js/app.js"></script>
     <script defer src="/static/vendor/alpine-csp.min.js"></script>
   </body>

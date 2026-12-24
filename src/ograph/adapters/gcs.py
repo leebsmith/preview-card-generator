@@ -12,6 +12,15 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
+from ograph.domain.deletion import (
+    CardDeletePlan,
+    CleanupConflict,
+    DanglingPdfCleanupPlan,
+    StagedPdfDeletePlan,
+    VerifyContentPdfState,
+    VerifyObjectAbsence,
+    VerifyObjectGeneration,
+)
 from ograph.domain.publishing import (
     CopyPdf,
     DeleteObject,
@@ -149,6 +158,66 @@ class RemoveObjectHook:
     target_key: str
 
 
+@dataclass(frozen=True)
+class AddObjectHook:
+    """Hook adding an object after a matching successful operation.
+
+    Used by offline tests to simulate concurrent PDF appearance/dangling
+    conflicts between observation and cleanup execution.
+
+    Attributes:
+        operation: Operation whose success triggers the hook.
+        key: Primary object key the operation must target.
+        target_key: Object key to create bypassing preconditions.
+        data: Object bytes to store.
+        content_type: Stored Content-Type metadata.
+        cache_control: Stored Cache-Control metadata.
+    """
+
+    operation: OperationName
+    key: str
+    target_key: str
+    data: bytes = b""
+    content_type: str = "application/pdf"
+    cache_control: str = "public, max-age=60, s-maxage=86400"
+
+
+ObjectHook = RemoveObjectHook | AddObjectHook
+
+
+class CleanupExecutionError(Exception):
+    """Fatal cleanup execution/storage error.
+
+    Attributes:
+        code: Stable API error code.
+        message: Human-readable message.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        """Initialize the cleanup error.
+
+        Args:
+            code: Stable machine-readable error code.
+            message: Human-readable error message.
+        """
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+@dataclass(frozen=True)
+class CleanupOutcome:
+    """Result of executing a delete/cleanup plan.
+
+    Attributes:
+        removed_keys: Keys actually deleted by this run.
+        warnings: Non-fatal warnings (e.g. ``cache_purge_failed``).
+    """
+
+    removed_keys: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
 class ObjectStorage(Protocol):
     """Narrow synchronous object-storage protocol used by publish execution."""
 
@@ -270,7 +339,7 @@ class InMemoryObjectStorage:
         self,
         *,
         failures: Iterable[FailureRule] = (),
-        hooks: Iterable[RemoveObjectHook] = (),
+        hooks: Iterable[ObjectHook] = (),
     ) -> None:
         """Initialize an empty in-memory bucket.
 
@@ -282,7 +351,7 @@ class InMemoryObjectStorage:
         self._next_generation = 1
         self._failures = list(failures)
         self._failure_counts = [rule.remaining for rule in self._failures]
-        self._hooks = list(hooks)
+        self._hooks: list[ObjectHook] = list(hooks)
 
     def add_failure(self, rule: FailureRule) -> None:
         """Register a scripted failure rule for subsequent matching calls.
@@ -293,11 +362,11 @@ class InMemoryObjectStorage:
         self._failures.append(rule)
         self._failure_counts.append(rule.remaining)
 
-    def add_hook(self, hook: RemoveObjectHook) -> None:
+    def add_hook(self, hook: ObjectHook) -> None:
         """Register a post-operation hook for subsequent matching calls.
 
         Args:
-            hook: Hook to append to the active hook list.
+            hook: Remove or add hook to append to the active hook list.
         """
         self._hooks.append(hook)
 
@@ -331,7 +400,15 @@ class InMemoryObjectStorage:
         """
         for hook in self._hooks:
             if hook.operation == operation and hook.key == key:
-                self._objects.pop(hook.target_key, None)
+                if isinstance(hook, RemoveObjectHook):
+                    self._objects.pop(hook.target_key, None)
+                elif isinstance(hook, AddObjectHook):
+                    self._store(
+                        hook.target_key,
+                        hook.data,
+                        content_type=hook.content_type,
+                        cache_control=hook.cache_control,
+                    )
 
     def _check_precondition(self, key: str, if_generation_match: int | None) -> None:
         """Validate a destination precondition against current object state.
@@ -428,6 +505,7 @@ class InMemoryObjectStorage:
         self._maybe_fail("head", key, "before")
         existing = self._objects.get(key)
         info = existing[1] if existing is not None else None
+        self._run_hooks("head", key)
         self._maybe_fail("head", key, "after")
         return info
 
@@ -767,3 +845,81 @@ def execute_publish_plan(
         content_pdf=content_pdf_info,
         warnings=tuple(warnings),
     )
+
+
+def execute_cleanup_plan(
+    storage: ObjectStorage,
+    plan: CardDeletePlan | DanglingPdfCleanupPlan | StagedPdfDeletePlan,
+    *,
+    purge: PurgeFn | None = None,
+) -> CleanupOutcome:
+    """Execute a card delete, dangling cleanup, or staged delete plan.
+
+    Verification effects re-check live storage state before deletes; missing
+    delete targets are tolerated for idempotent card deletion. Purge failures
+    are non-fatal warnings (``cache_purge_failed``) and never roll back deletes.
+
+    Args:
+        storage: Object storage implementation.
+        plan: Ordered cleanup plan from ``domain.deletion``.
+        purge: Optional cache-purge callback.
+
+    Returns:
+        ``CleanupOutcome`` with actually removed keys and warnings.
+
+    Raises:
+        CleanupConflict: If a verification effect detects a concurrent change.
+        CleanupExecutionError: If storage deletion/verification fails fatally.
+    """
+    removed: list[str] = []
+    warnings: list[str] = []
+    for step in plan.steps:
+        try:
+            if isinstance(step, VerifyContentPdfState):
+                info = storage.head(step.key)
+                if step.expected_pdf_absent:
+                    if info is not None:
+                        raise CleanupConflict(
+                            "pdf_appeared",
+                            "A PDF appeared for this card; refresh and try again.",
+                        )
+                elif step.expected_pdf_generation is not None:
+                    if info is None or info.generation != step.expected_pdf_generation:
+                        raise CleanupConflict(
+                            "pdf_changed",
+                            "The linked PDF changed or disappeared; refresh and try again.",
+                        )
+            elif isinstance(step, VerifyObjectAbsence):
+                if storage.head(step.key) is not None:
+                    raise CleanupConflict(step.conflict_code, step.message)
+            elif isinstance(step, VerifyObjectGeneration):
+                info = storage.head(step.key)
+                if info is None or info.generation != step.expected_generation:
+                    raise CleanupConflict(step.conflict_code, step.message)
+            elif isinstance(step, DeleteObject):
+                try:
+                    storage.delete(step.key, if_generation_match=step.if_generation_match)
+                    removed.append(step.key)
+                except StorageNotFound:
+                    continue
+                except StoragePreconditionFailed as exc:
+                    raise CleanupConflict(
+                        "conflict",
+                        "Resource changed during deletion; refresh and try again.",
+                    ) from exc
+            elif isinstance(step, PurgeUrls):
+                if purge is not None:
+                    try:
+                        purge(step.urls)
+                    except Exception:
+                        warnings.append("cache_purge_failed")
+            else:
+                # Cleanup plans never contain publish-only effects.
+                continue
+        except CleanupConflict:
+            raise
+        except CleanupExecutionError:
+            raise
+        except StorageError as exc:
+            raise CleanupExecutionError("storage_failure", str(exc)) from exc
+    return CleanupOutcome(removed_keys=tuple(removed), warnings=tuple(warnings))

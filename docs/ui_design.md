@@ -118,12 +118,12 @@ UI state labels:
 Displays:
 
 - Verified email.
-- `namespace_slug` with one-click copy (clipboard error falls back to selectable
-  input + inline error).
+- `namespace_slug` displayed as selectable plain text (no separate copy button;
+  card/art actions provide their own URL copy controls).
 - Public namespace URL prefix: `https://ograph.blog/<namespace_slug>/`.
 - Active allowlist status.
 - Short note that public URLs use the slug rather than the email.
-- Small diagnostics summary with counts and jump links to `#/cards`
+- Asset summary with counts and jump links to `#/cards`
   (dangling PDFs/incomplete cards) and `#/card-art` (orphan art).
 
 ### Account deletion confirmation
@@ -147,7 +147,9 @@ Displays:
 
 - Lists owned `cards/` entries by `card_slug` only, ignoring `/`-suffixed folder
   markers, alphabetically sorted. No HTML parsing for titles/descriptions in
-  this list.
+  this list. Rows display the compact path `cards/<card_slug>.html` with CSS
+  ellipsis (full URL remains in Copy/Open actions and title attribute), keeping
+  long URLs inside compact grid cards.
 - Status pills: `Live` (green) when matching PDF exists; `Incomplete` (amber)
   when no matching PDF exists.
 - Row actions:
@@ -165,9 +167,11 @@ Displays:
 ### Card delete modal
 
 - Lists `card_slug`, card HTML URL, and paired PDF URL when present.
-- States that card art is never deleted, that Cloudflare purge is best-effort
-  (non-fatal warning if purge fails), and uses Confirm/Cancel with initial focus
-  on **Cancel**.
+- States explicitly that card HTML and, when present, the paired content PDF are
+  permanently deleted and cannot be undone, that the PDF is not returned to PDF
+  Staging, that card art is never deleted, and that Cloudflare purge is
+  best-effort (non-fatal warning if purge fails); uses Confirm/Cancel with
+  initial focus on **Cancel**.
 - No typed slug required (reserved for account deletion).
 - For `Incomplete` cards, states clearly that only HTML exists and passes the
   expected PDF absence/generation to the server; if a PDF appears concurrently
@@ -262,6 +266,7 @@ Displays:
   (`Dangling PDF`), with a link to `#/cards`, so users do not upload a large PDF
   only to hit `409` at publish.
 - Alphabetical list (ignoring `/`-suffixed markers) with filename, `card_slug`,
+  compact ellipsized path `_staging/<card_slug>.pdf` (full URL in title/actions),
   size, **Open PDF**, **Use for card**, and destructive **Delete**.
 - Rows whose `card_slug` collides with an existing card/dangling PDF are flagged
   and **Use for card** is disabled or clearly flagged with a link to
@@ -307,14 +312,26 @@ Displays:
 ## 11. Create Card Panel (inside `#/cards`)
 
 - No new tab; opened from Cards view **Create card** button.
-- Inputs:
-  - Staged PDF selector (existing staged PDFs only; empty state links to PDF
-    Staging).
-  - Read-only `card_slug` inherited from the selected staged PDF with live URL
-    preview `https://ograph.blog/<namespace_slug>/cards/<card_slug>.html`.
-  - Existing owned art selector with thumbnail and filename; no inline art
-    upload — if none, link to Card Art.
-  - Title, description (`n/200` counter), and `image_alt`.
+- Inputs (each label has concise helper text and `aria-describedby`, with
+  example placeholders where useful):
+  - Staged PDF selector: “The PDF you uploaded in PDF Staging. On publish it
+    becomes this card's linked PDF and is removed from staging.”
+  - Read-only `card_slug` inherited from the selected staged PDF: “Public card
+    path is cards/<card_slug>.html. The slug comes from the staged PDF and
+    cannot be changed here.” Plus live URL preview labelled “Public card URL
+    (the link you will share)”: `https://ograph.blog/<namespace_slug>/cards/<card_slug>.html`.
+  - Existing owned art selector with thumbnail and filename: “The preview image
+    shown in social cards. Choose an image already uploaded in Card Art
+    (1200×630 recommended).” No inline art upload — if none, link to Card Art.
+  - Title: “Headline shown on social previews (og:title).”
+  - Description (`n/200` counter): “Short summary shown below the headline in
+    social previews. Maximum 200 characters.”
+  - Image alt text: “Describes the preview image for screen readers and social
+    platforms (for example, ‘Teal and orange abstract brushstrokes’).”
+  - PDF Staging `card_slug` helper: lowercase letters, digits, and hyphens only;
+    used in the card URL and filename. Card Art target filename helper:
+    filename under `card_art/`, immutable after upload, matching supported
+    raster extension/format.
 - **Publish card** button disabled while invalid or in flight; uses an in-flight
   flag and `aria-busy` to prevent double submission.
 - Success panel: move focus to the success heading; show copyable live card URL,

@@ -55,18 +55,68 @@ def test_static_html_and_js_have_no_inline_handlers_or_dynamic_eval() -> None:
         assert "src=" in attrs
         assert body.strip() == ""
 
-    for path in sorted((STATIC / "js").glob("*.js")):
+    js_files = sorted((STATIC / "js").rglob("*.js"))
+    assert any("views" in path.parts for path in js_files)
+    for path in js_files:
         content = path.read_text(encoding="utf-8")
         assert content.startswith("/**"), path
         assert "@file" in content, path
         assert "eval(" not in content, path
         assert "new Function" not in content, path
         assert "innerHTML" not in content, path
+        assert "blob:" not in content, path
+        assert "createObjectURL" not in content, path
 
     app_js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
     assert "Alpine.data(" in app_js
     assert "Alpine.store(" in app_js
     assert "disableAutoSelect" in app_js
+    assert "ograph.adapters" not in app_js
+
+
+def test_script_order_and_m5_safety_guards() -> None:
+    """Static scripts load in exact order before Alpine; no unsafe embeds/drag."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    script_srcs = re.findall(r'<script[^>]+src="([^"]+)"', html)
+    assert script_srcs == [
+        "/static/js/api.js",
+        "/static/js/gis.js",
+        "/static/js/art.js",
+        "/static/js/views/card-art.js",
+        "/static/js/views/staging.js",
+        "/static/js/views/cards.js",
+        "/static/js/views/account.js",
+        "/static/js/app.js",
+        "/static/vendor/alpine-csp.min.js",
+    ]
+    assert "<embed" not in html.lower()
+    assert "<object" not in html.lower()
+    assert "<iframe" not in html.lower()
+    assert "ondrop" not in html.lower()
+    assert "ondragover" not in html.lower()
+    assert "draggable=" not in html.lower()
+    for name in ("staging", "cards", "account", "card-art"):
+        assert (STATIC / "js" / "views" / f"{name}.js").is_file()
+    app_js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
+    cards_js = (STATIC / "js" / "views" / "cards.js").read_text(encoding="utf-8")
+    staging_js = (STATIC / "js" / "views" / "staging.js").read_text(encoding="utf-8")
+    assert "Create card" in html
+    assert "Publish card" in html
+    assert "Use for card" in html
+    assert "Dangling PDFs" in html
+    assert "Incomplete cards" in html
+    assert "Loading…" in html
+    assert "Orphan art count unavailable" in html
+    assert "Card diagnostics unavailable" in html
+    assert "ograph-return-hash" in app_js
+    assert "csrf_failed" in app_js
+    assert "file.slice(0, 5)" in staging_js
+    assert "MAX_PDF_BYTES" in staging_js
+    assert "card_slug" in staging_js
+    assert "expected_pdf_absent" in cards_js
+    assert "dangling-pdf/cleanup" in cards_js
+    assert "No card art uploaded yet." in html
+    assert "No orphan art." in html
 
 
 def test_vendored_alpine_is_local_and_pinned() -> None:
@@ -80,6 +130,10 @@ def test_vendored_alpine_is_local_and_pinned() -> None:
     assert script_srcs.index("/static/js/art.js") < script_srcs.index(
         "/static/vendor/alpine-csp.min.js"
     )
+    for view in ("card-art", "staging", "cards", "account"):
+        assert script_srcs.index(f"/static/js/views/{view}.js") < script_srcs.index(
+            "/static/vendor/alpine-csp.min.js"
+        )
     assert "cdn." not in html
     assert "unpkg" not in html
     readme = (STATIC / "vendor" / "README.md").read_text(encoding="utf-8")
@@ -96,6 +150,7 @@ def test_card_art_ui_matches_design_and_csp_safe_preview_rules() -> None:
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     app_js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
     art_js = (STATIC / "js" / "art.js").read_text(encoding="utf-8")
+    card_art_js = (STATIC / "js" / "views" / "card-art.js").read_text(encoding="utf-8")
     api_js = (STATIC / "js" / "api.js").read_text(encoding="utf-8")
     assert 'id="art-file-input"' in html
     assert 'accept=".png,.jpg,.jpeg,.webp"' in html
@@ -114,18 +169,17 @@ def test_card_art_ui_matches_design_and_csp_safe_preview_rules() -> None:
     assert "MAX_RASTER_BYTES" in art_js
     assert "RATIO_MIN" in art_js
     assert "RATIO_MAX" in art_js
-    assert "window.ographArt.readThumbnail" in app_js
-    assert "FileReader" not in app_js
+    assert "window.ographArt.readThumbnail" in card_art_js
+    assert "FileReader" not in card_art_js
     assert "blob:" not in html
     assert "blob:" not in app_js
     assert "blob:" not in art_js
-    for js_path in sorted((STATIC / "js").glob("*.js")):
-        assert "createObjectURL" not in js_path.read_text(encoding="utf-8"), js_path
-    assert "An art file named" in app_js
-    assert "Filenames are immutable" in app_js
-    assert "Referenced by: " in app_js
-    assert "Delete those cards first." in app_js
-    assert "deleteDisabled" in app_js
+    assert "blob:" not in card_art_js
+    assert "An art file named" in card_art_js
+    assert "Filenames are immutable" in card_art_js
+    assert "Referenced by: " in card_art_js
+    assert "Delete those cards first." in card_art_js
+    assert "deleteDisabled" in card_art_js
     assert "postForm" in api_js
     assert 'credentials: "same-origin"' in api_js
     assert "X-CSRF-Token" in api_js

@@ -8,11 +8,13 @@ import pytest
 from google.auth import exceptions as google_auth_exceptions
 
 from ograph.adapters.gis import (
+    CachingTransport,
     CaseInsensitiveHeaders,
     FakeGoogleTokenVerifier,
     GisServiceUnavailable,
     GisTokenInvalid,
     GoogleIdTokenVerifier,
+    TransportResponse,
     UrllibTransport,
     VerifiedIdentity,
 )
@@ -83,7 +85,7 @@ def test_google_verifier_accepts_both_issuers_and_passes_audience(issuer: str) -
     assert identity == VerifiedIdentity("alice@example.com", True, "sub-alice")
     assert calls[0]["audience"] == "client-id"
     assert calls[0]["skew"] == 2
-    assert isinstance(calls[0]["transport"], UrllibTransport)
+    assert isinstance(calls[0]["transport"], CachingTransport)
 
 
 @pytest.mark.parametrize(
@@ -206,3 +208,138 @@ def test_transport_maps_network_timeout_http_errors(monkeypatch, error) -> None:
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     with pytest.raises(GisServiceUnavailable):
         UrllibTransport()("https://accounts.google.com/certs")
+
+
+def test_caching_transport_caches_success_respects_ttl_and_cache_control() -> None:
+    now = [100.0]
+    calls: list[str] = []
+
+    def inner(url, **kwargs):
+        del kwargs
+        calls.append(url)
+        return TransportResponse(
+            status=200,
+            headers=CaseInsensitiveHeaders([("Cache-Control", "public, max-age=1000")]),
+            data=b"{}",
+        )
+
+    cache = CachingTransport(
+        inner,
+        default_ttl_seconds=60,
+        max_ttl_seconds=120,
+        clock=lambda: now[0],
+    )
+    cache("https://certs")
+    cache("https://certs")
+    assert calls == ["https://certs"]
+    now[0] += 119
+    cache("https://certs")
+    assert calls == ["https://certs"]
+    now[0] += 2
+    cache("https://certs")
+    assert calls == ["https://certs", "https://certs"]
+
+    now = [200.0]
+    calls.clear()
+
+    def default_inner(url, **kwargs):
+        del kwargs
+        calls.append(url)
+        return TransportResponse(
+            status=200,
+            headers=CaseInsensitiveHeaders([]),
+            data=b"{}",
+        )
+
+    default_cache = CachingTransport(
+        default_inner,
+        default_ttl_seconds=60,
+        max_ttl_seconds=120,
+        clock=lambda: now[0],
+    )
+    default_cache("https://certs")
+    now[0] += 59
+    default_cache("https://certs")
+    assert len(calls) == 1
+    now[0] += 2
+    default_cache("https://certs")
+    assert len(calls) == 2
+
+    def no_cache_inner(url, **kwargs):
+        del kwargs
+        calls.append(url)
+        return TransportResponse(
+            status=200,
+            headers=CaseInsensitiveHeaders([("Cache-Control", "max-age=0")]),
+            data=b"{}",
+        )
+
+    no_cache = CachingTransport(no_cache_inner, clock=lambda: now[0])
+    calls.clear()
+    no_cache("https://certs")
+    no_cache("https://certs")
+    assert len(calls) == 2
+
+
+def test_caching_transport_does_not_cache_failures_or_non_get() -> None:
+    attempts = [0]
+    headers = CaseInsensitiveHeaders([])
+
+    def flaky(url, **kwargs):
+        del url, kwargs
+        attempts[0] += 1
+        if attempts[0] == 1:
+            raise GisServiceUnavailable("down")
+        return TransportResponse(status=200, headers=headers, data=b"{}")
+
+    cache = CachingTransport(flaky)
+    with pytest.raises(GisServiceUnavailable):
+        cache("https://certs")
+    response = cache("https://certs")
+    assert response.status == 200
+    assert attempts[0] == 2
+
+    post_calls = [0]
+
+    def post_inner(url, method="GET", **kwargs):
+        del url, method, kwargs
+        post_calls[0] += 1
+        return TransportResponse(status=200, headers=headers, data=b"{}")
+
+    post_cache = CachingTransport(post_inner)
+    post_cache("https://certs", method="POST", body=b"x")
+    post_cache("https://certs", method="POST", body=b"x")
+    assert post_calls[0] == 2
+
+
+def test_google_verifier_reuses_cached_certificates_across_verifications() -> None:
+    cert_calls = [0]
+
+    def cert_transport(url, **kwargs):
+        del url, kwargs
+        cert_calls[0] += 1
+        return TransportResponse(
+            status=200,
+            headers=CaseInsensitiveHeaders([("Cache-Control", "max-age=3600")]),
+            data=b"{}",
+        )
+
+    def verify_function(token, transport, audience, clock_skew_in_seconds):
+        del token, audience, clock_skew_in_seconds
+        response = transport("https://www.googleapis.com/oauth2/v1/certs")
+        assert response.status == 200
+        return {
+            "iss": "accounts.google.com",
+            "email": "alice@example.com",
+            "email_verified": True,
+            "sub": "sub-alice",
+        }
+
+    verifier = GoogleIdTokenVerifier(
+        "client-id",
+        transport=cert_transport,
+        verify_function=verify_function,
+    )
+    verifier.verify("token-1")
+    verifier.verify("token-2")
+    assert cert_calls[0] == 1

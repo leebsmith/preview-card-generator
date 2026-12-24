@@ -53,11 +53,18 @@
   }
 
   .status-pill {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
     padding: 2px var(--space-2);
     border-radius: 999px;
     font-size: 0.875rem;
     font-weight: 600;
+    line-height: 1.25;
+    vertical-align: middle;
+  }
+
+  .button {
+    line-height: 1.25;
   }
 
   .status-live {

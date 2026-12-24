@@ -144,7 +144,11 @@ def test_api_routes_are_limited_to_get_and_post() -> None:
         "/api/session": {"GET"},
         "/api/auth/google": {"POST"},
         "/api/auth/signout": {"POST"},
-        "/api/cards": {"POST"},
+        "/api/cards": {"GET", "POST"},
+        "/api/cards/delete": {"POST"},
+        "/api/cards/dangling-pdf/cleanup": {"POST"},
+        "/api/staging": {"GET", "POST"},
+        "/api/staging/delete": {"POST"},
         "/api/art": {"GET", "POST"},
         "/api/art/delete": {"POST"},
     }
@@ -174,3 +178,16 @@ def test_no_in_place_card_art_edit_routes() -> None:
     }
     for methods in art_routes.values():
         assert not ({"PUT", "PATCH", "DELETE"} & methods)
+
+
+def test_no_in_place_card_staging_or_pdf_edit_routes() -> None:
+    """No PUT/PATCH/DELETE routes exist for cards, staging, PDFs, or art."""
+    app = create_app()
+    protected_prefixes = ("/api/cards", "/api/staging", "/api/art")
+    for route in _flatten_routes(list(app.routes)):
+        path = str(getattr(route, "path", ""))
+        methods = getattr(route, "methods", None)
+        if methods is None or not path.startswith(protected_prefixes):
+            continue
+        assert methods <= {"GET", "POST"}, path
+        assert not ({"PUT", "PATCH", "DELETE"} & methods), path

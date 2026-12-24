@@ -165,3 +165,72 @@ def test_remove_object_hook_simulates_concurrent_delete() -> None:
     assert storage.head("alice/card_art/pic.png") is None
     with pytest.raises(StorageNotFound):
         storage.read("alice/card_art/pic.png")
+
+
+def test_add_object_hook_simulates_concurrent_pdf_appearance() -> None:
+    from ograph.adapters.gcs import AddObjectHook
+
+    storage = InMemoryObjectStorage()
+    storage.add_hook(
+        AddObjectHook(
+            operation="head",
+            key="probe",
+            target_key="alice/content/demo.pdf",
+            data=b"%PDF-1.7\n%%EOF\n",
+        )
+    )
+    storage.seed("probe", b"", content_type="text/plain", cache_control="cc")
+    assert storage.head("alice/content/demo.pdf") is None
+    storage.head("probe")
+    assert storage.read("alice/content/demo.pdf")[0].startswith(b"%PDF-")
+
+
+def test_execute_cleanup_plan_handles_missing_ids_purge_failures_and_conflicts() -> None:
+    import pytest as _pytest
+
+    from ograph.adapters.gcs import execute_cleanup_plan
+    from ograph.domain.deletion import CardDeleteObservation, CleanupConflict, plan_card_delete
+
+    storage = InMemoryObjectStorage()
+    calls = []
+
+    def failing_purge(urls):
+        calls.append(urls)
+        raise RuntimeError("purge down")
+
+    plan = plan_card_delete(
+        base_url="https://ograph.blog",
+        user="alice",
+        card_slug="gone",
+        observation=CardDeleteObservation(None, None),
+    )
+    outcome = execute_cleanup_plan(storage, plan, purge=failing_purge)
+    assert outcome.removed_keys == ()
+    assert outcome.warnings == ("cache_purge_failed",)
+    assert calls == [
+        ("https://ograph.blog/alice/cards/gone.html", "https://ograph.blog/alice/content/gone.pdf")
+    ]
+
+    html = storage.seed(
+        "alice/cards/demo.html",
+        b"<html></html>",
+        content_type="text/html",
+        cache_control="cc",
+    )
+    observed = plan_card_delete(
+        base_url="https://ograph.blog",
+        user="alice",
+        card_slug="demo",
+        observation=CardDeleteObservation(html.generation, None),
+        expected_pdf_absent=True,
+    )
+    storage.seed(
+        "alice/content/demo.pdf",
+        b"%PDF-1.7\n%%EOF\n",
+        content_type="application/pdf",
+        cache_control="cc",
+    )
+    with _pytest.raises(CleanupConflict) as excinfo:
+        execute_cleanup_plan(storage, observed)
+    assert excinfo.value.code == "pdf_appeared"
+    assert storage.head("alice/cards/demo.html") is not None

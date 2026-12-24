@@ -30,6 +30,10 @@ failure behavior, security headers, and drift/warning signals.
 - Server-side transport wrapper uses the Python standard library with an
   explicit 5 second default timeout and returns status/data/case-insensitive
   headers; network, timeout, and HTTP errors map to `GisServiceUnavailable`.
+- Successful certificate responses are cached in memory behind a thread-safe
+  bounded cache (Cache-Control `max-age` clamped to 1 hour; failures and
+  non-200 responses are never cached), so repeated sign-ins avoid re-fetching
+  JWKS unless the cache expires or the process restarts.
 - Verify both issuer spellings (`accounts.google.com` and
   `https://accounts.google.com`) in tests via offline verification.
 

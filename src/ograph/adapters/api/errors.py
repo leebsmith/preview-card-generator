@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from ograph.adapters.api.security import clear_session_cookie
 from ograph.adapters.gcs import (
+    CleanupExecutionError,
     PublishConflictError,
     PublishExecutionError,
     StorageError,
@@ -16,6 +17,7 @@ from ograph.adapters.gcs import (
 )
 from ograph.domain.art import ArtReferencedError
 from ograph.domain.cards import CardValidationError
+from ograph.domain.deletion import CleanupConflict
 from ograph.domain.publishing import CardPublishConflict, CardPublishResourceMissing
 
 
@@ -134,7 +136,22 @@ def register_exception_handlers(app: FastAPI) -> None:
             HTTP 400 JSON error envelope.
         """
         del request
-        return error_response(400, exc.code, exc.message)
+        status_code = 413 if exc.code == "pdf_too_large" else 400
+        return error_response(status_code, exc.code, exc.message)
+
+    @app.exception_handler(CleanupConflict)
+    def handle_cleanup_conflict(request: Request, exc: CleanupConflict) -> JSONResponse:
+        """Translate delete/cleanup precondition conflicts into 409 envelopes.
+
+        Args:
+            request: Incoming request.
+            exc: Cleanup conflict with stable code.
+
+        Returns:
+            HTTP 409 JSON error envelope.
+        """
+        del request
+        return error_response(409, exc.code, exc.message)
 
     @app.exception_handler(ArtReferencedError)
     def handle_art_referenced(request: Request, exc: ArtReferencedError) -> JSONResponse:
@@ -183,6 +200,23 @@ def register_exception_handlers(app: FastAPI) -> None:
         """
         del request
         return error_response(404, exc.code, exc.message)
+
+    @app.exception_handler(CleanupExecutionError)
+    def handle_cleanup_execution_error(
+        request: Request,
+        exc: CleanupExecutionError,
+    ) -> JSONResponse:
+        """Translate fatal cleanup storage errors into HTTP 500 envelopes.
+
+        Args:
+            request: Incoming request.
+            exc: Cleanup execution error.
+
+        Returns:
+            HTTP 500 JSON error envelope.
+        """
+        del request
+        return error_response(500, exc.code, exc.message)
 
     @app.exception_handler(PublishConflictError)
     def handle_executor_conflict(
