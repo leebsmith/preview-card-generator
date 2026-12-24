@@ -468,3 +468,78 @@ def test_cards_m5_mutations_require_csrf_and_session(path: str) -> None:
     )
     expected = 200 if path == "/api/cards/delete" else 400
     assert with_csrf_invalid.status_code == expected
+
+
+def test_delete_and_dangling_cleanup_allow_legacy_single_segment_stems() -> None:
+    purger = FakeCloudflarePurger()
+    app, storage = _app(purge=purger)
+    client = TestClient(app)
+    csrf = _auth(client)
+    storage.seed(
+        "alice/cards/Legacy Card!.html",
+        b"<html></html>",
+        content_type=HTML_CONTENT_TYPE,
+        cache_control=TARGET_CACHE_CONTROL,
+    )
+    pdf = storage.seed(
+        "alice/content/Legacy Card!.pdf",
+        PDF,
+        content_type="application/pdf",
+        cache_control=TARGET_CACHE_CONTROL,
+    )
+    deleted = client.post(
+        "/api/cards/delete",
+        json={"card_slug": "Legacy Card!", "expected_pdf_generation": pdf.generation},
+        headers=_headers(csrf),
+    )
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] == {
+        "card_slug": "Legacy Card!",
+        "card_url": f"{BASE_URL}/alice/cards/Legacy%20Card%21.html",
+        "pdf_url": f"{BASE_URL}/alice/content/Legacy%20Card%21.pdf",
+    }
+    assert storage.head("alice/cards/Legacy Card!.html") is None
+    assert storage.head("alice/content/Legacy Card!.pdf") is None
+    assert purger.purged_urls == [
+        (
+            f"{BASE_URL}/alice/cards/Legacy%20Card%21.html",
+            f"{BASE_URL}/alice/content/Legacy%20Card%21.pdf",
+        )
+    ]
+
+    dangling = storage.seed(
+        "alice/content/Dangling One!.pdf",
+        PDF,
+        content_type="application/pdf",
+        cache_control=TARGET_CACHE_CONTROL,
+    )
+    cleaned = client.post(
+        "/api/cards/dangling-pdf/cleanup",
+        json={"card_slug": "Dangling One!", "expected_pdf_generation": dangling.generation},
+        headers=_headers(csrf),
+    )
+    assert cleaned.status_code == 200
+    assert cleaned.json()["deleted"]["pdf_url"] == (
+        f"{BASE_URL}/alice/content/Dangling%20One%21.pdf"
+    )
+    assert storage.head("alice/content/Dangling One!.pdf") is None
+
+
+@pytest.mark.parametrize(
+    "slug",
+    ["../escape", "a/b", "a\\b", "_namespace.json", "_staging", ".", "bad?query", "bad#frag"],
+)
+def test_delete_and_cleanup_reject_unsafe_legacy_stems(slug: str) -> None:
+    app, _ = _app()
+    client = TestClient(app)
+    csrf = _auth(client)
+    for path, body in (
+        ("/api/cards/delete", {"card_slug": slug}),
+        (
+            "/api/cards/dangling-pdf/cleanup",
+            {"card_slug": slug, "expected_pdf_generation": 1},
+        ),
+    ):
+        response = client.post(path, json=body, headers=_headers(csrf))
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_slug"

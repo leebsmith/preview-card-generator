@@ -131,15 +131,20 @@ Displays:
 - Accessible modal lists the full deletion scope: cards, PDFs, card art, staged
   PDFs, `_namespace.json`, folder markers, best-effort Cloudflare cache purge,
   and session invalidation.
-- States plainly that it does **not** affect the user's Google account and that
-  social-platform caches outside `ograph.blog` may linger briefly.
+- States plainly that it does **not** affect the user's Google account or the
+  server allowlist entry, that signing in again scaffolds a fresh empty
+  namespace, and that social-platform caches outside `ograph.blog` may linger
+  briefly.
 - Requires typing the `namespace_slug` to enable the destructive button; shows
   mismatch errors inline; initial focus is on **Cancel**.
 - On success: clear state, call `disableAutoSelect()`, return to `/`, and show
   the notice “Namespace and all files deleted” via a pop-on-read
   `sessionStorage` flag (survives one redirect/reload without leaving a
-  bookmarkable query parameter). The identity remains allowlisted; signing in
-  again non-destructively scaffolds a fresh empty namespace.
+  bookmarkable query parameter). If the response includes
+  `warnings: ["cache_purge_failed"]`, the landing view also shows an amber
+  best-effort purge warning beside the success notice. The identity remains
+  allowlisted; signing in again non-destructively scaffolds a fresh empty
+  namespace.
 - Partial failure: stay signed in, show a partial-failure/error state
   (`role="alert"`), and do not redirect as if deletion succeeded.
 

@@ -1,10 +1,17 @@
 /**
- * @file Account view Alpine component: identity display and independent
- * orphan-art / card-diagnostics loading states.
+ * @file Account view Alpine component: identity display, independent
+ * orphan-art / card-diagnostics loading states, and destructive account
+ * deletion confirmation modal.
  */
 
 (function () {
   "use strict";
+
+  const ACCOUNT_DELETE_NOTICE_KEY = "ograph-account-deleted-notice";
+  const ACCOUNT_DELETED_MESSAGE = "Namespace and all files deleted";
+  const DELETE_MISMATCH_MESSAGE =
+    "The typed namespace slug does not match your namespace slug.";
+  const GENERIC_ACTION_ERROR = "The action could not be completed. Please try again.";
 
   document.addEventListener("alpine:init", function () {
     /**
@@ -29,14 +36,29 @@
         incompleteCount: 0,
         danglingCount: 0,
         cardsSummaryText: "",
+        deleteModalOpen: false,
+        deleteModalTrigger: null,
+        deleteSlugInput: "",
+        deleteSlugMismatch: false,
+        deleteSlugMismatchText: DELETE_MISMATCH_MESSAGE,
+        deleteModalHasError: false,
+        deleteModalError: "",
+        deleteModalBusy: false,
+        deleteModalAriaBusy: "false",
+        deleteConfirmDisabled: true,
 
         /**
-         * Listen for authenticated route activation.
+         * Listen for authenticated route activation and modal keyboard events.
          */
         init: function () {
           const self = this;
           window.addEventListener("ograph:route-changed", function (event) {
             self.handleRoute(event.detail);
+          });
+          document.addEventListener("keydown", function (event) {
+            if (self.deleteModalOpen) {
+              self.handleModalKeydown(event);
+            }
           });
         },
 
@@ -57,6 +79,8 @@
           this.allowlistStatus = user.allowlist_active ? "Active" : "Inactive";
           if (detail.route === "#/account") {
             this.loadDiagnostics();
+          } else if (this.deleteModalOpen) {
+            this.resetDeleteModal();
           }
         },
 
@@ -79,6 +103,178 @@
           this.incompleteCount = 0;
           this.danglingCount = 0;
           this.cardsSummaryText = "";
+          this.resetDeleteModal();
+        },
+
+        /**
+         * Clear account deletion modal state and confirmation input.
+         */
+        resetDeleteModal: function () {
+          this.deleteModalOpen = false;
+          this.deleteModalTrigger = null;
+          this.deleteSlugInput = "";
+          this.deleteSlugMismatch = false;
+          this.deleteSlugMismatchText = DELETE_MISMATCH_MESSAGE;
+          this.deleteModalHasError = false;
+          this.deleteModalError = "";
+          this.deleteModalBusy = false;
+          this.deleteModalAriaBusy = "false";
+          this.deleteConfirmDisabled = true;
+        },
+
+        /**
+         * Open the destructive account-deletion confirmation modal.
+         *
+         * @param {Event} event - Click event from the Delete account button.
+         */
+        openDeleteModal: function (event) {
+          if (!this.namespaceSlug) {
+            return;
+          }
+          this.resetDeleteModal();
+          this.deleteModalTrigger = event ? event.currentTarget : null;
+          this.deleteModalOpen = true;
+          window.setTimeout(function () {
+            const cancel = document.getElementById("account-delete-cancel");
+            if (cancel) {
+              cancel.focus();
+            }
+          }, 0);
+        },
+
+        /**
+         * Update confirmation mismatch and disabled state as the user types.
+         */
+        handleDeleteSlugInput: function () {
+          const typed = this.deleteSlugInput || "";
+          this.deleteSlugMismatchText = DELETE_MISMATCH_MESSAGE;
+          this.deleteSlugMismatch = Boolean(typed) && typed !== this.namespaceSlug;
+          this.deleteConfirmDisabled =
+            this.deleteModalBusy || !this.namespaceSlug || typed !== this.namespaceSlug;
+        },
+
+        /**
+         * Close the account deletion modal and restore trigger focus.
+         */
+        closeDeleteModal: function () {
+          if (this.deleteModalBusy) {
+            return;
+          }
+          const trigger = this.deleteModalTrigger;
+          this.resetDeleteModal();
+          if (trigger && typeof trigger.focus === "function") {
+            trigger.focus();
+          }
+        },
+
+        /**
+         * Handle Escape/Tab focus-trap semantics inside the deletion modal.
+         *
+         * @param {KeyboardEvent} event - Keydown event.
+         */
+        handleModalKeydown: function (event) {
+          if (event.key === "Escape") {
+            this.closeDeleteModal();
+            return;
+          }
+          if (event.key !== "Tab") {
+            return;
+          }
+          const modal = document.getElementById("account-delete-modal");
+          if (!modal) {
+            return;
+          }
+          const focusable = modal.querySelectorAll("button:not([disabled]), input:not([disabled])");
+          if (!focusable.length) {
+            return;
+          }
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (!modal.contains(document.activeElement)) {
+            event.preventDefault();
+            first.focus();
+            return;
+          }
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        },
+
+        /**
+         * Confirm account deletion, retain session on partial failure, and
+         * hand successful teardown back to the app shell landing state.
+         */
+        confirmDeleteAccount: async function () {
+          if (this.deleteModalBusy || this.deleteConfirmDisabled) {
+            return;
+          }
+          this.deleteModalBusy = true;
+          this.deleteModalAriaBusy = "true";
+          this.deleteConfirmDisabled = true;
+          this.deleteModalHasError = false;
+          this.deleteModalError = "";
+          let preserveServerMismatch = false;
+          try {
+            const csrf = this.$store.ographSession.csrfToken;
+            const result = await window.ographApi.postJson(
+              "/api/account/delete",
+              { namespace_slug: this.deleteSlugInput },
+              csrf
+            );
+            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+              return;
+            }
+            if (!result.ok) {
+              const code = result.body && result.body.error ? result.body.error.code : "";
+              const message =
+                result.body && result.body.error && result.body.error.message
+                  ? result.body.error.message
+                  : GENERIC_ACTION_ERROR;
+              if (code === "confirmation_mismatch") {
+                preserveServerMismatch = true;
+                this.deleteSlugMismatch = true;
+                this.deleteSlugMismatchText = message;
+              }
+              this.deleteModalError = message;
+              this.deleteModalHasError = true;
+              return;
+            }
+            const warnings = (result.body && result.body.warnings) || [];
+            const purgeWarning = warnings.indexOf("cache_purge_failed") !== -1;
+            try {
+              window.sessionStorage.setItem(
+                ACCOUNT_DELETE_NOTICE_KEY,
+                JSON.stringify({
+                  message: ACCOUNT_DELETED_MESSAGE,
+                  purgeWarning: purgeWarning,
+                })
+              );
+            } catch (error) {
+              /* Best-effort landing notice storage. */
+            }
+            if (window.ographGis) {
+              window.ographGis.disableAutoSelect();
+            }
+            this.reset();
+            window.dispatchEvent(
+              new CustomEvent("ograph:account-deleted", {
+                detail: { purgeWarning: purgeWarning, message: ACCOUNT_DELETED_MESSAGE },
+              })
+            );
+          } catch (error) {
+            this.deleteModalError = GENERIC_ACTION_ERROR;
+            this.deleteModalHasError = true;
+          } finally {
+            this.deleteModalBusy = false;
+            this.deleteModalAriaBusy = "false";
+            if (!preserveServerMismatch) {
+              this.handleDeleteSlugInput();
+            }
+          }
         },
 
         /**

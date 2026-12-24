@@ -35,14 +35,11 @@ from ograph.domain.cards import (
     CardDraft,
     art_key,
     card_html_key,
-    card_html_url,
     card_pdf_key,
-    card_pdf_url,
     staging_pdf_key,
     validate_card_draft,
     validate_pdf,
     validate_raster,
-    validate_slug,
 )
 from ograph.domain.deletion import (
     CardDeleteObservation,
@@ -50,6 +47,7 @@ from ograph.domain.deletion import (
     DanglingPdfObservation,
     plan_card_delete,
     plan_dangling_pdf_cleanup,
+    validate_card_delete_slug,
 )
 from ograph.domain.publishing import (
     PublishObservation,
@@ -152,11 +150,11 @@ def delete_card(
     settings: ApiSettings = request.app.state.settings
     storage: ObjectStorage = request.app.state.storage
     purge: PurgeFn | None = request.app.state.purge
-    slug = validate_slug(payload.card_slug)
-    html_key = card_html_key(user, slug)
-    pdf_key = card_pdf_key(user, slug)
-    html_url = card_html_url(settings.base_url, user, slug)
-    pdf_url = card_pdf_url(settings.base_url, user, slug)
+    slug = validate_card_delete_slug(user, payload.card_slug)
+    html_key = f"{user}/cards/{slug}.html"
+    pdf_key = f"{user}/content/{slug}.pdf"
+    html_url = listing_card_url(settings.base_url, user, slug, pdf=False)
+    pdf_url = listing_card_url(settings.base_url, user, slug, pdf=True)
     try:
         html_info = storage.head(html_key)
         pdf_info = storage.head(pdf_key)
@@ -209,10 +207,10 @@ def cleanup_dangling_pdf(
     settings: ApiSettings = request.app.state.settings
     storage: ObjectStorage = request.app.state.storage
     purge: PurgeFn | None = request.app.state.purge
-    slug = validate_slug(payload.card_slug)
-    html_key = card_html_key(user, slug)
-    pdf_key = card_pdf_key(user, slug)
-    pdf_url = card_pdf_url(settings.base_url, user, slug)
+    slug = validate_card_delete_slug(user, payload.card_slug)
+    html_key = f"{user}/cards/{slug}.html"
+    pdf_key = f"{user}/content/{slug}.pdf"
+    pdf_url = listing_card_url(settings.base_url, user, slug, pdf=True)
     try:
         html_info = storage.head(html_key)
         pdf_info = storage.head(pdf_key)

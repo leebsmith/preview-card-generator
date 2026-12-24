@@ -5,16 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ograph.domain.cards import (
-    card_html_key,
-    card_html_url,
-    card_pdf_key,
-    card_pdf_url,
+    CardValidationError,
     staging_pdf_key,
     staging_pdf_url,
     validate_slug,
     validate_user,
 )
 from ograph.domain.publishing import DeleteObject, Effect, PurgeUrls
+from ograph.domain.reconciliation import listing_card_url
 
 
 class CleanupConflict(ValueError):
@@ -42,6 +40,43 @@ class DanglingCleanupConflict(CleanupConflict):
 
 class StagedPdfConflict(CleanupConflict):
     """Conflict while deleting a staged PDF."""
+
+
+def validate_card_delete_slug(namespace_slug: str, card_slug: str) -> str:
+    """Validate a single-segment card stem for delete/dangling cleanup.
+
+    Allows legacy non-strict stems (matching listing URLs and art deletion
+    rules) while rejecting path separators, traversal, query/fragment, NUL,
+    empty, literal ``.``, and reserved namespace filenames.
+
+    Args:
+        namespace_slug: Owned namespace slug.
+        card_slug: Candidate card stem.
+
+    Returns:
+        The validated card stem unchanged.
+
+    Raises:
+        CardValidationError: If namespace or stem is unsafe.
+    """
+    validate_user(namespace_slug)
+    if not isinstance(card_slug, str) or not card_slug:
+        raise CardValidationError("invalid_slug", "card slug is required")
+    if (
+        "/" in card_slug
+        or "\\" in card_slug
+        or ".." in card_slug
+        or "\x00" in card_slug
+        or "?" in card_slug
+        or "#" in card_slug
+    ):
+        raise CardValidationError(
+            "invalid_slug",
+            "card slug must be a single segment without traversal or query characters",
+        )
+    if card_slug in {".", "_namespace.json", "_staging"}:
+        raise CardValidationError("invalid_slug", "card slug uses a reserved name")
+    return card_slug
 
 
 @dataclass(frozen=True)
@@ -165,7 +200,7 @@ def plan_card_delete(
             "expected_pdf_absent cannot be combined with expected_pdf_generation",
         )
     validated_user = validate_user(user)
-    slug = validate_slug(card_slug)
+    slug = validate_card_delete_slug(validated_user, card_slug)
     if expected_pdf_absent and observation.content_pdf_generation is not None:
         raise CardDeleteConflict(
             "pdf_appeared",
@@ -180,10 +215,10 @@ def plan_card_delete(
                 "pdf_changed",
                 "The linked PDF changed or disappeared; refresh and try again.",
             )
-    html_key = card_html_key(validated_user, slug)
-    pdf_key = card_pdf_key(validated_user, slug)
-    html_url = card_html_url(base_url, validated_user, slug)
-    pdf_url = card_pdf_url(base_url, validated_user, slug)
+    html_key = f"{validated_user}/cards/{slug}.html"
+    pdf_key = f"{validated_user}/content/{slug}.pdf"
+    html_url = listing_card_url(base_url, validated_user, slug, pdf=False)
+    pdf_url = listing_card_url(base_url, validated_user, slug, pdf=True)
     steps: list[CleanupEffect] = []
     if expected_pdf_absent or expected_pdf_generation is not None:
         steps.append(
@@ -235,7 +270,7 @@ def plan_dangling_pdf_cleanup(
         DanglingCleanupConflict: If HTML exists or PDF generation mismatches.
     """
     validated_user = validate_user(user)
-    slug = validate_slug(card_slug)
+    slug = validate_card_delete_slug(validated_user, card_slug)
     if observation.card_html_exists:
         raise DanglingCleanupConflict(
             "card_exists",
@@ -248,9 +283,9 @@ def plan_dangling_pdf_cleanup(
             "pdf_changed",
             "The dangling PDF changed; refresh and try again.",
         )
-    html_key = card_html_key(validated_user, slug)
-    pdf_key = card_pdf_key(validated_user, slug)
-    pdf_url = card_pdf_url(base_url, validated_user, slug)
+    html_key = f"{validated_user}/cards/{slug}.html"
+    pdf_key = f"{validated_user}/content/{slug}.pdf"
+    pdf_url = listing_card_url(base_url, validated_user, slug, pdf=True)
     steps: tuple[CleanupEffect, ...] = (
         VerifyObjectAbsence(
             key=html_key,

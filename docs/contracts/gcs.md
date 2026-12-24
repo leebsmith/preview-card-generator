@@ -1,0 +1,149 @@
+# GCS Contract — Object Storage Adapter
+
+Read-only reference for the `ograph.blog` Google Cloud Storage boundary. This
+contract records verified Milestone 0 bucket/IAM behavior and the Milestone 6
+real adapter protocol, failure mapping, and account-teardown invariants.
+
+## Owning adapter
+
+- `src/ograph/adapters/gcs/` is the storage adapter package split in M6:
+  - `protocol.py` — `ObjectStorage` protocol, `ObjectInfo`, and storage error
+    classes (`StorageError`, `StorageNotFound`, `StoragePreconditionFailed`).
+  - `memory.py` — `InMemoryObjectStorage`, failure rules, and add/remove hooks
+    for offline tests.
+  - `execution.py` — publish, cleanup, and account-deletion executors, conflict
+    mapping, and non-fatal purge warnings.
+  - `client.py` — `GoogleCloudStorage`, the real adapter backed by the pinned
+    `google-cloud-storage` SDK using Application Default Credentials.
+  - `__init__.py` — preserves the public import surface for existing callers.
+- `GoogleCloudStorage.from_settings(project_id, bucket_name)` is wired only
+  when `STORAGE_BACKEND=gcs`; the default `create_app()` remains strictly
+  offline with `InMemoryObjectStorage` and no purge callback.
+
+## Verified Milestone 0 bucket and IAM facts
+
+- The configured bucket is multi-region US, has uniform bucket-level access
+  enabled, object versioning off, and soft delete disabled
+  (`retentionDurationSeconds: 0`).
+- Public read is granted to `allUsers` through
+  `roles/storage.legacyObjectReader` (not `roles/storage.objectViewer`).
+  Anonymous listing returns `401`, anonymous write returns `403`, and direct
+  public object reads return `200` on both origin and Cloudflare.
+- The runtime service account has no project-level Storage roles and only
+  bucket-scoped `roles/storage.objectUser` on the configured bucket. A negative
+  test against another bucket returned `403` on `storage.objects.list`.
+- Runtime Secret Manager access is secret-scoped to the Cloudflare purge token
+  only; no raw Cloudflare purge token or Google client secret is stored in
+  `.env`.
+- Pre-existing namespaces may contain zero-byte folder-marker objects ending in
+  `/`; all card, art, staging, and dangling-PDF listings ignore keys ending in
+  `/`.
+- Legacy namespace state such as an incomplete card without a paired PDF is
+  preserved unless the user explicitly deletes it; onboarding and
+  reconciliation never modify legacy objects.
+- A legacy email-named prefix was removed during M0; raw email addresses never
+  appear in GCS paths.
+
+## Configuration and startup checks
+
+- `STORAGE_BACKEND=memory|gcs` defaults to `memory`.
+- `PURGE_BACKEND=none|cloudflare` defaults to `none`.
+- `GCP_PROJECT_ID` is required when either real backend is selected;
+  `GCS_BUCKET` is required when `STORAGE_BACKEND=gcs`.
+- `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_PURGE_TOKEN_SECRET` are required when
+  `PURGE_BACKEND=cloudflare`;
+  `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION` defaults to `latest`.
+- Configuration fails closed at settings/app creation only when a real backend
+  is selected and its required values are missing. Tests and default local runs
+  select neither real backend.
+
+## Protocol mapping
+
+`GoogleCloudStorage` implements `ObjectStorage` with explicit request timeouts
+(default 10 seconds):
+
+| Operation | SDK call | Contract |
+| --- | --- | --- |
+| `head(key)` | `bucket.get_blob(key, timeout=...)` | Returns `ObjectInfo` or `None`; `404` maps to `None`. |
+| `read(key)` | `get_blob` + `blob.download_as_bytes(if_generation_match=blob.generation, timeout=...)` | Returns exact bytes and metadata; generation-guarded so a changed object maps to `StoragePreconditionFailed`; absent maps to `StorageNotFound`. |
+| `write(...)` | `bucket.blob(key)` + `upload_from_string(..., content_type=..., if_generation_match=..., timeout=...)` | Sets exact `Content-Type` and `Cache-Control` metadata and forwards create-only/generation preconditions. |
+| `copy(...)` | `bucket.copy_blob(..., new_name=..., if_source_generation_match=..., if_generation_match=..., timeout=...)` | Forwards both source and destination generation preconditions and verifies destination metadata matches the requested `Content-Type`/`Cache-Control` (patching if the SDK copy metadata differs). |
+| `delete(key, if_generation_match=...)` | `blob.delete(if_generation_match=..., timeout=...)` | Deletes only when the generation matches. |
+| `list(prefix)` | `bucket.list_blobs(prefix=..., timeout=...)` | Consumes every page, keeps only keys starting with the exact supplied prefix, and returns sorted metadata. |
+
+Generation and size values are converted safely to integers (`None` or
+malformed values become `0`; sizes never become `None`). Account teardown always
+lists `f"{namespace_slug}/"` so `alice/` never matches `alice-2/...`; the client
+also filters returned SDK blobs by the exact prefix as a defensive guard.
+
+Error mapping and sanitization:
+
+- GCS `404` maps to `StorageNotFound`.
+- GCS `412` / precondition failures map to `StoragePreconditionFailed`.
+- Other SDK/transport errors map to a generic sanitized `StorageError` message
+  (operation name only); credentials, signed URLs, tokens, and raw payloads are
+  never included in error strings.
+
+## Failure behavior and invariants
+
+- Publish/cleanup/account operations use optimistic generation preconditions
+  and never create partial card bundles; readers see prior state, new state,
+  or absence.
+- Cleanup delete precondition failures map to specific conflict codes:
+  staged PDFs → `staged_pdf_changed`, paired card PDFs and dangling PDFs →
+  `pdf_changed`, card HTML → `card_changed`.
+- Publish/delete/cleanup/account purge failures never roll back committed
+  storage state; they surface as non-fatal `warnings: ["cache_purge_failed"]`.
+- Account deletion (`execute_account_deletion_plan`) deletes every owned key
+  under the trailing-slash prefix (cards, content, art, staging, folder
+  markers, legacy/nested owned keys), then performs a second full prefix
+  listing before deleting `_namespace.json` last. If any unexpected object
+  appears concurrently, deletion aborts with `account_deletion_failed`,
+  leaving `_namespace.json` and the session intact for idempotent retry.
+- Missing delete targets are tolerated on retry. Purge URLs are derived with
+  percent-encoding for legacy direct-child card/content/art/staging keys and
+  skip `_namespace.json` and `/`-suffixed folder markers.
+- On successful account teardown the API clears `ograph_session` with matching
+  `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` attributes. Partial storage
+  failures keep the session and marker so retry finishes cleanup.
+
+## Stateless session note
+
+Sessions are fixed-TTL signed cookies, so other devices' cookies remain valid
+until their TTL expires after account deletion (accepted for v1). To prevent a
+stale cookie from silently creating markerless orphan objects, unsafe
+(`POST`) protected routes other than idempotent account teardown verify the
+namespace marker exists before mutating storage; if the marker is gone, the
+route returns `401 unauthenticated` and clears the stale cookie. Account
+teardown itself remains idempotent when the marker is already absent (it lists
+and removes any remaining owned objects and clears the cookie). Signing in
+again non-destructively scaffolds a fresh empty namespace. Safe
+reads/`GET /api/session` may continue to report the signed-in session until TTL
+expiry or re-sign-in, but cannot write markerless objects.
+
+## Offline testing
+
+- Automated tests never call Google, Secret Manager, or GCS; `make test` and
+  default `make run` remain offline.
+- Fake and real adapters share the same protocol contract: create-only writes,
+  generation-matched deletes/copies, missing-object tolerance, and failure
+  injection.
+- `GoogleCloudStorage` is tested against an injected fake bucket/blob SDK seam
+  covering metadata, preconditions, pagination, trailing-slash isolation,
+  error mapping, and message sanitization.
+- Account-deletion tests cover prefix isolation (`alice` vs `alice-2`), legacy
+  stems, marker-last partial failure and retry idempotence, concurrent upload
+  abort on the second list pass, purge warnings, cookie clearing, and stale
+  session write rejection.
+
+## Drift and warning signals
+
+- `google-cloud-storage` version changes or `copy_blob` precondition/metadata
+  behavior changes.
+- Bucket IAM, uniform access, versioning, retention/soft-delete, or location
+  changes.
+- Listing semantics changing for `/` folder markers, pagination, or trailing
+  slash prefixes.
+- GCS error classes/messages changing such that 404/412 mapping or sanitization
+  drifts.
+- Any real cloud calls appearing in automated tests or default local runs.

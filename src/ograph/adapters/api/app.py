@@ -13,15 +13,22 @@ from starlette.responses import FileResponse
 from ograph.adapters.api.config import ApiSettings, ConfigError
 from ograph.adapters.api.deps import SESSION_EXPIRED_MESSAGE, resolve_session
 from ograph.adapters.api.errors import error_response, register_exception_handlers
-from ograph.adapters.api.routes import art, auth, cards, health, staging
+from ograph.adapters.api.routes import account, art, auth, cards, health, staging
 from ograph.adapters.api.security import (
     cache_control_for_path,
     clear_session_cookie,
     csrf_token_matches,
     security_headers,
 )
-from ograph.adapters.gcs import InMemoryObjectStorage, ObjectStorage, PurgeFn
+from ograph.adapters.cloudflare import CloudflareHttpPurger
+from ograph.adapters.gcs import (
+    GoogleCloudStorage,
+    InMemoryObjectStorage,
+    ObjectStorage,
+    PurgeFn,
+)
 from ograph.adapters.gis import GoogleIdTokenVerifier, GoogleTokenVerifier
+from ograph.adapters.secret_manager import GoogleSecretManagerAccessor
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 SIGN_IN_PATH = "/api/auth/google"
@@ -121,9 +128,10 @@ def create_app(
 
     Args:
         settings: Runtime settings; defaults to environment-loaded settings.
-        storage: Object storage implementation; defaults to an in-memory fake
-            (local skeleton use; real GCS arrives in M6).
-        purge: Optional cache-purge callback.
+        storage: Object storage implementation; defaults to the configured
+            backend (in-memory fake unless ``STORAGE_BACKEND=gcs``).
+        purge: Optional cache-purge callback; defaults to the configured
+            backend (none unless ``PURGE_BACKEND=cloudflare``).
         verifier: Google ID-token verifier; defaults to the real Google
             verifier (never a fake).
 
@@ -145,9 +153,32 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+    if storage is not None:
+        resolved_storage: ObjectStorage = storage
+    elif resolved_settings.storage_backend == "gcs":
+        resolved_storage = GoogleCloudStorage.from_settings(
+            resolved_settings.gcp_project_id,
+            resolved_settings.gcs_bucket,
+        )
+    else:
+        resolved_storage = InMemoryObjectStorage()
+
+    resolved_purge: PurgeFn | None = purge
+    if resolved_purge is None and resolved_settings.purge_backend == "cloudflare":
+        secret_accessor = GoogleSecretManagerAccessor(
+            resolved_settings.gcp_project_id,
+            version=resolved_settings.cloudflare_purge_token_secret_version,
+        )
+        resolved_purge = CloudflareHttpPurger(
+            zone_id=resolved_settings.cloudflare_zone_id,
+            token_accessor=secret_accessor,
+            secret_name=resolved_settings.cloudflare_purge_token_secret,
+            secret_version=resolved_settings.cloudflare_purge_token_secret_version,
+        )
+
     app.state.settings = resolved_settings
-    app.state.storage = storage if storage is not None else InMemoryObjectStorage()
-    app.state.purge = purge
+    app.state.storage = resolved_storage
+    app.state.purge = resolved_purge
     app.state.verifier = (
         verifier
         if verifier is not None
@@ -161,6 +192,7 @@ def create_app(
     app.include_router(cards.router)
     app.include_router(staging.router)
     app.include_router(art.router)
+    app.include_router(account.router)
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     @app.get("/", include_in_schema=False)

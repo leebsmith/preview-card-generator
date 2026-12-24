@@ -10,6 +10,10 @@
   const VALID_ROUTES = ["#/cards", "#/card-art", "#/staging", "#/account"];
   const DEFAULT_ROUTE = "#/cards";
   const RETURN_HASH_KEY = "ograph-return-hash";
+  const ACCOUNT_DELETE_NOTICE_KEY = "ograph-account-deleted-notice";
+  const ACCOUNT_DELETED_MESSAGE = "Namespace and all files deleted";
+  const ACCOUNT_DELETED_PURGE_WARNING =
+    "Your namespace and files were deleted, but the best-effort Cloudflare cache purge failed. Cached copies may remain until they expire.";
   const SESSION_EXPIRED_MESSAGE =
     "Your session expired — sign in again to continue. Unsaved form entries were not kept.";
   const CSRF_ERROR_MESSAGE =
@@ -71,6 +75,10 @@
         csrfToken: "",
         googleClientId: "",
         gisReady: false,
+        hasAccountDeletedNotice: false,
+        accountDeletedNotice: "",
+        hasAccountDeletedPurgeWarning: false,
+        accountDeletedPurgeWarning: "",
 
         /**
          * Register shared handlers/listeners and bootstrap public config/session.
@@ -88,6 +96,9 @@
           window.addEventListener("hashchange", function () {
             self.applyRoute(self.validRoute(window.location.hash));
             self.closeDrawer();
+          });
+          window.addEventListener("ograph:account-deleted", function (event) {
+            self.handleAccountDeleted(event.detail);
           });
           document.addEventListener("keydown", function (event) {
             if (event.key === "Escape" && self.drawerOpen) {
@@ -257,6 +268,7 @@
           this.identityMobile = this.namespaceSlug;
           this.csrfToken = session.csrf_token || "";
           this.clearAuthAlert();
+          this.clearAccountDeletedNotice();
           this.syncStore();
           let route = DEFAULT_ROUTE;
           if (fromSignIn) {
@@ -276,9 +288,73 @@
         },
 
         /**
+         * Clear the landing account-deleted notice banners.
+         */
+        clearAccountDeletedNotice: function () {
+          this.hasAccountDeletedNotice = false;
+          this.accountDeletedNotice = "";
+          this.hasAccountDeletedPurgeWarning = false;
+          this.accountDeletedPurgeWarning = "";
+        },
+
+        /**
+         * Pop and display the one-shot post-deletion notice from sessionStorage.
+         */
+        consumeAccountDeletedNotice: function () {
+          this.clearAccountDeletedNotice();
+          let raw = null;
+          try {
+            raw = window.sessionStorage.getItem(ACCOUNT_DELETE_NOTICE_KEY);
+            window.sessionStorage.removeItem(ACCOUNT_DELETE_NOTICE_KEY);
+          } catch (error) {
+            return;
+          }
+          if (!raw) {
+            return;
+          }
+          let parsed = null;
+          try {
+            parsed = JSON.parse(raw);
+          } catch (error) {
+            return;
+          }
+          if (!parsed || typeof parsed.message !== "string" || !parsed.message) {
+            return;
+          }
+          this.accountDeletedNotice = parsed.message;
+          this.hasAccountDeletedNotice = true;
+          if (parsed.purgeWarning === true) {
+            this.accountDeletedPurgeWarning = ACCOUNT_DELETED_PURGE_WARNING;
+            this.hasAccountDeletedPurgeWarning = true;
+          }
+        },
+
+        /**
+         * Handle successful account deletion from the Account view.
+         *
+         * @param {{purgeWarning?: boolean, message?: string}} detail - Event detail.
+         */
+        handleAccountDeleted: function (detail) {
+          this.clearAuthAlert();
+          this.setAuthStatus("");
+          this.clearSavedHash();
+          this.showLanding();
+          if (!this.hasAccountDeletedNotice && detail && detail.message) {
+            this.accountDeletedNotice = detail.message || ACCOUNT_DELETED_MESSAGE;
+            this.hasAccountDeletedNotice = true;
+            if (detail.purgeWarning === true) {
+              this.accountDeletedPurgeWarning = ACCOUNT_DELETED_PURGE_WARNING;
+              this.hasAccountDeletedPurgeWarning = true;
+            }
+          }
+          window.history.replaceState(null, "", "/");
+        },
+
+        /**
          * Return UI to unauthenticated landing view.
          */
         showLanding: function () {
+          this.consumeAccountDeletedNotice();
           this.isLanding = true;
           this.isAuthenticated = false;
           this.email = "";

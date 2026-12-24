@@ -134,7 +134,10 @@ def test_index_and_frontend_match_m5_shell_views() -> None:
     assert 'href="#/card-art"' in html
     assert 'href="#/staging"' in html
     assert 'href="#/account"' in html
-    assert "later milestone" in html
+    assert 'id="account-delete-modal"' in html
+    assert "Namespace and all files deleted" in (REPO_ROOT / "static" / "js" / "app.js").read_text(
+        encoding="utf-8"
+    )
     assert 'type="file"' in html
     assert 'id="art-file-input"' in html
     assert 'id="staging-file-input"' in html
@@ -217,3 +220,27 @@ def test_vendored_alpine_metadata_and_css_cloak_present() -> None:
     base_tokens = (REPO_ROOT / "static" / "css" / "base-tokens.css").read_text(encoding="utf-8")
     assert "[x-cloak]" in base_tokens
     assert "display: none !important;" in base_tokens
+
+
+def test_account_deletion_ui_copy_modal_and_landing_notice() -> None:
+    html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'id="account-delete-modal"' in html
+    assert "account-delete-cancel" in html
+    assert "account-delete-slug-input" in html
+    assert "Your Google account and the server allowlist entry are unaffected." in html
+    assert "fresh empty namespace" in html
+    assert "Social-platform caches outside ograph.blog" in html
+    assert "hasAccountDeletedNotice" in html
+    assert "accountDeletedPurgeWarning" in html
+    assert "alert-success" in html
+    account_js = (REPO_ROOT / "static" / "js" / "views" / "account.js").read_text(encoding="utf-8")
+    app_js = (REPO_ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    assert "disableAutoSelect" in account_js
+    assert "ograph-account-deleted-notice" in account_js
+    assert "ograph:account-deleted" in account_js
+    assert "confirmation_mismatch" in account_js
+    assert "handleModalKeydown" in account_js
+    assert "account-delete-cancel" in account_js
+    assert "ograph-account-deleted-notice" in app_js
+    assert "consumeAccountDeletedNotice" in app_js
+    assert "accountDeletedPurgeWarning" in app_js

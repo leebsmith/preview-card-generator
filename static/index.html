@@ -17,6 +17,19 @@
         <p class="helper-text">Sign in with your Google account to continue.</p>
         <div id="gis-signin-container" class="gis-container"></div>
         <p class="helper-text">Access is restricted to allowlisted Google accounts.</p>
+        <div
+          class="alert alert-success"
+          role="status"
+          aria-live="polite"
+          x-show="hasAccountDeletedNotice"
+          x-text="accountDeletedNotice"
+        ></div>
+        <div
+          class="alert alert-warning"
+          role="alert"
+          x-show="hasAccountDeletedPurgeWarning"
+          x-text="accountDeletedPurgeWarning"
+        ></div>
         <div class="alert alert-warning" role="alert" x-show="hasAuthAlert" x-text="authAlert"></div>
         <button type="button" class="button" x-show="hasAuthAlert" x-on:click="retrySignIn">
           Retry sign-in
@@ -797,9 +810,87 @@
                 <span class="text-muted" x-show="cardsUnavailable">Card diagnostics unavailable</span>
               </p>
             </div>
-            <button type="button" class="button button-danger" disabled>
-              Delete account (available in a later milestone)
+            <button type="button" class="button button-danger" x-on:click="openDeleteModal">
+              Delete account
             </button>
+          </div>
+          <div
+            id="account-delete-modal"
+            class="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="account-delete-title"
+            aria-describedby="account-delete-description"
+            x-show="deleteModalOpen"
+          >
+            <div class="modal-card stack-4">
+              <h2 id="account-delete-title">Delete account?</h2>
+              <p id="account-delete-description">
+                This permanently deletes everything in your namespace:
+              </p>
+              <ul>
+                <li>All cards and their linked content PDFs</li>
+                <li>All card art</li>
+                <li>All staged PDFs</li>
+                <li><code>_namespace.json</code> and folder markers</li>
+              </ul>
+              <p>
+                Cloudflare cache purge is best-effort, and your session is invalidated at the end.
+                This cannot be undone.
+              </p>
+              <p>
+                Your Google account and the server allowlist entry are unaffected. Signing in again
+                scaffolds a fresh empty namespace. Social-platform caches outside ograph.blog may
+                linger briefly.
+              </p>
+              <div class="field-row">
+                <label for="account-delete-slug-input">
+                  Type <strong x-text="namespaceSlug"></strong> to confirm
+                </label>
+                <input
+                  id="account-delete-slug-input"
+                  type="text"
+                  x-model="deleteSlugInput"
+                  x-on:input="handleDeleteSlugInput"
+                  autocomplete="off"
+                  aria-describedby="account-delete-slug-help"
+                />
+              </div>
+              <p class="helper-text" id="account-delete-slug-help">
+                The namespace slug is case-sensitive and must match exactly.
+              </p>
+              <p
+                class="helper-text"
+                role="alert"
+                x-show="deleteSlugMismatch"
+                x-text="deleteSlugMismatchText"
+              ></p>
+              <div
+                class="alert alert-error"
+                role="alert"
+                x-show="deleteModalHasError"
+                x-text="deleteModalError"
+              ></div>
+              <div class="inline-actions">
+                <button
+                  id="account-delete-cancel"
+                  type="button"
+                  class="button"
+                  x-on:click="closeDeleteModal"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="button button-danger"
+                  x-on:click="confirmDeleteAccount"
+                  x-bind:disabled="deleteConfirmDisabled"
+                  x-bind:aria-busy="deleteModalAriaBusy"
+                >
+                  Delete account
+                </button>
+              </div>
+            </div>
           </div>
         </section>
       </main>

@@ -477,3 +477,40 @@ class DanglingPdfCleanupResponse(BaseModel):
 
     deleted: DanglingPdfDeletedSummary
     warnings: list[str] = Field(default_factory=list)
+
+
+class AccountDeleteRequest(BaseModel):
+    """JSON request body confirming destructive account deletion.
+
+    Attributes:
+        namespace_slug: Typed namespace slug that must exactly match the
+            authenticated session namespace.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    namespace_slug: str
+
+
+class DeletedAccountSummary(BaseModel):
+    """Summary of a completed account deletion.
+
+    Attributes:
+        namespace_slug: Deleted namespace slug.
+        object_count: Number of owned objects removed in this run.
+    """
+
+    namespace_slug: str
+    object_count: int
+
+
+class AccountDeleteResponse(BaseModel):
+    """Response envelope for ``POST /api/account/delete``.
+
+    Attributes:
+        deleted: Deleted namespace summary.
+        warnings: Non-fatal warnings such as best-effort cache purge failure.
+    """
+
+    deleted: DeletedAccountSummary
+    warnings: list[str] = Field(default_factory=list)

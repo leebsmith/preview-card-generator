@@ -15,6 +15,7 @@ from ograph.adapters.gcs import (
     StorageNotFound,
     StoragePreconditionFailed,
 )
+from ograph.domain.account import AccountDeletionError
 from ograph.domain.art import ArtReferencedError
 from ograph.domain.cards import CardValidationError
 from ograph.domain.deletion import CleanupConflict
@@ -138,6 +139,23 @@ def register_exception_handlers(app: FastAPI) -> None:
         del request
         status_code = 413 if exc.code == "pdf_too_large" else 400
         return error_response(status_code, exc.code, exc.message)
+
+    @app.exception_handler(AccountDeletionError)
+    def handle_account_deletion_error(
+        request: Request,
+        exc: AccountDeletionError,
+    ) -> JSONResponse:
+        """Translate account teardown failures into HTTP 500 envelopes.
+
+        Args:
+            request: Incoming request.
+            exc: Account deletion failure with stable error code.
+
+        Returns:
+            HTTP 500 JSON error envelope with session retained.
+        """
+        del request
+        return error_response(500, exc.code, exc.message)
 
     @app.exception_handler(CleanupConflict)
     def handle_cleanup_conflict(request: Request, exc: CleanupConflict) -> JSONResponse:

@@ -284,3 +284,81 @@ def test_staging_list_collisions_markers_and_cross_user() -> None:
     assert rows[0]["file_url"] == f"{BASE_URL}/alice/_staging/dangling.pdf"
     assert rows[1]["size_bytes"] == len(PDF)
     assert storage.head("bob/_staging/bob.pdf") is not None
+
+
+def test_staging_upload_post_write_listing_failure_falls_back_to_written_metadata(
+    monkeypatch,
+) -> None:
+    import ograph.adapters.api.routes.staging as staging_route
+
+    app, storage = _app()
+    client = TestClient(app)
+    csrf = _auth(client)
+
+    def failing_items(storage_arg, settings_arg, user_arg):
+        del storage_arg, settings_arg, user_arg
+        raise staging_route.ApiError(500, "storage_failure", "listing hiccup")
+
+    monkeypatch.setattr(staging_route, "_staged_items", failing_items)
+    response = _upload(client, csrf, card_slug="fallback")
+    assert response.status_code == 201
+    item = response.json()["staged_pdf"]
+    assert item["card_slug"] == "fallback"
+    assert item["file_url"] == f"{BASE_URL}/alice/_staging/fallback.pdf"
+    assert item["size_bytes"] == len(PDF)
+    assert item["generation"] > 0
+    assert item["collision"] is None
+    assert storage.head("alice/_staging/fallback.pdf") is not None
+
+
+def test_staging_upload_wraps_non_precondition_write_storage_error() -> None:
+    from ograph.adapters.gcs import StorageError
+
+    class FailingStagingWriteStorage(InMemoryObjectStorage):
+        def write(self, key, data, *, content_type, cache_control, if_generation_match=None):
+            if key.startswith("alice/_staging/"):
+                raise StorageError("write outage")
+            return super().write(
+                key,
+                data,
+                content_type=content_type,
+                cache_control=cache_control,
+                if_generation_match=if_generation_match,
+            )
+
+    storage = FailingStagingWriteStorage()
+    app, _ = _app(storage)
+    client = TestClient(app)
+    csrf = _auth(client)
+    response = _upload(client, csrf, card_slug="outage")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "storage_failure"
+    assert storage.list("alice/_staging/") == []
+
+
+def test_staging_bounded_reader_single_read_and_413_boundary(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import ograph.adapters.api.routes.staging as staging_route
+
+    class _File:
+        def __init__(self, data: bytes) -> None:
+            self.data = data
+            self.calls: list[int] = []
+
+        def read(self, size: int) -> bytes:
+            self.calls.append(size)
+            return self.data[:size]
+
+    fake_file = _File(PDF)
+    upload = SimpleNamespace(file=fake_file)
+    assert staging_route._read_bounded_pdf(upload) == PDF
+    assert fake_file.calls == [staging_route.MAX_PDF_BYTES + 1]
+
+    monkeypatch.setattr(staging_route, "MAX_PDF_BYTES", 4)
+    too_big_file = _File(b"%PDF-12345")
+    with pytest.raises(staging_route.ApiError) as excinfo:
+        staging_route._read_bounded_pdf(SimpleNamespace(file=too_big_file))
+    assert excinfo.value.status_code == 413
+    assert excinfo.value.code == "pdf_too_large"
+    assert too_big_file.calls == [5]

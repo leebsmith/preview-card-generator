@@ -46,6 +46,12 @@
     border-color: var(--color-danger);
   }
 
+  .alert-success {
+    background: var(--color-success-bg);
+    color: var(--color-success-text);
+    border-color: #16a34a;
+  }
+
   .alert-warning {
     background: var(--color-warning-bg);
     color: var(--color-warning-text);

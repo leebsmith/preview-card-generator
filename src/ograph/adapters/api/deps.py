@@ -9,7 +9,9 @@ from fastapi import Request
 from ograph.adapters.api.config import ApiSettings
 from ograph.adapters.api.errors import ApiError
 from ograph.adapters.api.security import SESSION_COOKIE_NAME, load_session_token
+from ograph.adapters.gcs import StorageError
 from ograph.domain.identity import resolve_namespace
+from ograph.domain.namespace import namespace_marker_key
 
 SESSION_EXPIRED_MESSAGE = (
     "Your session expired — sign in again to continue. Unsaved form entries were not kept."
@@ -112,4 +114,21 @@ def require_session(request: Request) -> SessionContext:
             SESSION_EXPIRED_MESSAGE,
             clear_session_cookie=resolution.clear_cookie,
         )
-    return resolution.context
+    context = resolution.context
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path != (
+        "/api/account/delete"
+    ):
+        storage = getattr(request.app.state, "storage", None)
+        if storage is not None:
+            try:
+                marker = storage.head(namespace_marker_key(context.namespace_slug))
+            except StorageError as exc:
+                raise ApiError(500, "storage_failure", str(exc)) from exc
+            if marker is None:
+                raise ApiError(
+                    401,
+                    "unauthenticated",
+                    SESSION_EXPIRED_MESSAGE,
+                    clear_session_cookie=True,
+                )
+    return context

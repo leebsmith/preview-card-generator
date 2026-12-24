@@ -6,6 +6,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from ograph.adapters.api.config import ApiSettings
@@ -44,7 +45,6 @@ ALLOWED_PDF_MIMES = frozenset({"", "application/pdf", "application/octet-stream"
 STAGED_PDF_EXISTS_MESSAGE = (
     "Staged PDF for card_slug {card_slug} already exists. Delete the staged PDF to replace it."
 )
-READ_CHUNK_BYTES = 1024 * 1024
 
 
 def _listing_staging_url(base_url: str, user: str, slug: str) -> str:
@@ -121,12 +121,14 @@ def list_staging(
     return StagingListResponse(staged_pdfs=_staged_items(storage, settings, session.namespace_slug))
 
 
-async def _read_bounded_pdf(upload: UploadFile) -> bytes:
-    """Read an UploadFile in bounded chunks, rejecting over-cap payloads.
+def _read_bounded_pdf(upload: UploadFile) -> bytes:
+    """Read an UploadFile once with a hard bound to cap peak buffering.
 
-    Starlette parses multipart file parts into a SpooledTemporaryFile (1 MiB
-    memory threshold, then disk). Cloud Run RAM/concurrency sizing for 20 MiB
-    uploads must be revisited in M7.
+    Runs in a worker thread via ``run_in_threadpool`` so synchronous spooled
+    file I/O does not block the event loop alongside real GCS latency. Starlette
+    parses multipart file parts into a SpooledTemporaryFile (1 MiB memory
+    threshold, then disk); Cloud Run RAM/concurrency sizing for 20 MiB uploads
+    must be revisited in M7.
 
     Args:
         upload: Multipart uploaded file.
@@ -137,21 +139,15 @@ async def _read_bounded_pdf(upload: UploadFile) -> bytes:
     Raises:
         ApiError: HTTP 413 when the file exceeds 20 MiB.
     """
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = await upload.read(READ_CHUNK_BYTES)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > MAX_PDF_BYTES:
-            raise ApiError(
-                413,
-                "pdf_too_large",
-                f"PDF exceeds the {MAX_PDF_BYTES} byte upload limit",
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
+    raw = upload.file.read(MAX_PDF_BYTES + 1)
+    data = bytes(raw) if isinstance(raw, (bytes, bytearray, memoryview)) else b""
+    if len(data) > MAX_PDF_BYTES:
+        raise ApiError(
+            413,
+            "pdf_too_large",
+            f"PDF exceeds the {MAX_PDF_BYTES} byte upload limit",
+        )
+    return data
 
 
 @router.post("/api/staging", status_code=201, response_model=StagedPdfUploadResponse)
@@ -196,7 +192,7 @@ async def upload_staging(
                 )
             staging_key = staging_pdf_key(user, card_slug)
             try:
-                existing = storage.head(staging_key)
+                existing = await run_in_threadpool(storage.head, staging_key)
             except StorageError as exc:
                 raise ApiError(500, "storage_failure", str(exc)) from exc
             if existing is not None:
@@ -205,7 +201,7 @@ async def upload_staging(
                     "staged_pdf_exists",
                     STAGED_PDF_EXISTS_MESSAGE.format(card_slug=card_slug),
                 )
-            data = await _read_bounded_pdf(upload)
+            data = await run_in_threadpool(_read_bounded_pdf, upload)
             try:
                 validate_pdf(data)
             except CardValidationError as exc:
@@ -213,7 +209,8 @@ async def upload_staging(
                     raise ApiError(413, "pdf_too_large", exc.message) from exc
                 raise
             try:
-                info = storage.write(
+                info = await run_in_threadpool(
+                    storage.write,
                     staging_key,
                     data,
                     content_type="application/pdf",
@@ -226,7 +223,12 @@ async def upload_staging(
                     "staged_pdf_exists",
                     STAGED_PDF_EXISTS_MESSAGE.format(card_slug=card_slug),
                 ) from exc
-            items = _staged_items(storage, settings, user)
+            except StorageError as exc:
+                raise ApiError(500, "storage_failure", str(exc)) from exc
+            try:
+                items = await run_in_threadpool(_staged_items, storage, settings, user)
+            except (ApiError, StorageError):
+                items = []
             item = next(
                 (entry for entry in items if entry.card_slug == card_slug),
                 StagedPdfItem(

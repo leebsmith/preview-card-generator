@@ -151,6 +151,7 @@ def test_api_routes_are_limited_to_get_and_post() -> None:
         "/api/staging/delete": {"POST"},
         "/api/art": {"GET", "POST"},
         "/api/art/delete": {"POST"},
+        "/api/account/delete": {"POST"},
     }
     assert other_routes == {"/health": {"GET"}, "/": {"GET"}}
     every_api_method = {method for methods in api_routes.values() for method in methods}

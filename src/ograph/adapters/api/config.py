@@ -90,6 +90,13 @@ class ApiSettings:
         session_ttl_seconds: Fixed session lifetime in seconds.
         session_cookie_secure: Whether cookies require HTTPS.
         static_dir: Directory containing the static frontend files.
+        storage_backend: Storage backend selector (``memory`` or ``gcs``).
+        purge_backend: Cache-purge backend selector (``none`` or ``cloudflare``).
+        gcp_project_id: Google Cloud project ID for real GCS/Secret Manager.
+        gcs_bucket: Bucket name used when ``storage_backend == "gcs"``.
+        cloudflare_zone_id: Cloudflare zone ID for real purge calls.
+        cloudflare_purge_token_secret: Secret Manager secret name for purge token.
+        cloudflare_purge_token_secret_version: Secret version selector.
     """
 
     base_url: str
@@ -100,6 +107,13 @@ class ApiSettings:
     session_ttl_seconds: int = DEFAULT_SESSION_TTL_SECONDS
     session_cookie_secure: bool = True
     static_dir: Path = field(default_factory=default_static_dir)
+    storage_backend: str = "memory"
+    purge_backend: str = "none"
+    gcp_project_id: str = ""
+    gcs_bucket: str = ""
+    cloudflare_zone_id: str = ""
+    cloudflare_purge_token_secret: str = ""
+    cloudflare_purge_token_secret_version: str = "latest"
 
     def __post_init__(self) -> None:
         """Validate setting invariants at construction time.
@@ -119,6 +133,25 @@ class ApiSettings:
             raise ConfigError("PUBLIC_BASE_URL must start with http:// or https://")
         if not self.app_origin.startswith(("http://", "https://")):
             raise ConfigError("APP_ORIGIN must start with http:// or https://")
+        if self.storage_backend not in {"memory", "gcs"}:
+            raise ConfigError("STORAGE_BACKEND must be memory or gcs")
+        if self.purge_backend not in {"none", "cloudflare"}:
+            raise ConfigError("PURGE_BACKEND must be none or cloudflare")
+        if self.storage_backend == "gcs" or self.purge_backend == "cloudflare":
+            if not self.gcp_project_id.strip():
+                raise ConfigError("GCP_PROJECT_ID is required when a real backend is selected")
+        if self.storage_backend == "gcs":
+            if not self.gcs_bucket.strip():
+                raise ConfigError("GCS_BUCKET is required when STORAGE_BACKEND=gcs")
+        if self.purge_backend == "cloudflare":
+            if not self.cloudflare_zone_id.strip():
+                raise ConfigError("CLOUDFLARE_ZONE_ID is required when PURGE_BACKEND=cloudflare")
+            if not self.cloudflare_purge_token_secret.strip():
+                raise ConfigError(
+                    "CLOUDFLARE_PURGE_TOKEN_SECRET is required when PURGE_BACKEND=cloudflare"
+                )
+            if not self.cloudflare_purge_token_secret_version.strip():
+                raise ConfigError("CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION must not be empty")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ApiSettings:
@@ -167,6 +200,8 @@ class ApiSettings:
             allowlist = parse_allowlist(raw_allowlist)
         except AllowlistConfigError as exc:
             raise ConfigError(f"ALLOWLIST_JSON is invalid: {exc}") from exc
+        storage_backend = source.get("STORAGE_BACKEND", "memory").strip().lower()
+        purge_backend = source.get("PURGE_BACKEND", "none").strip().lower()
         return cls(
             base_url=base_url,
             app_origin=app_origin,
@@ -175,4 +210,13 @@ class ApiSettings:
             session_secret=session_secret,
             session_ttl_seconds=ttl,
             session_cookie_secure=secure,
+            storage_backend=storage_backend,
+            purge_backend=purge_backend,
+            gcp_project_id=source.get("GCP_PROJECT_ID", "").strip(),
+            gcs_bucket=source.get("GCS_BUCKET", "").strip(),
+            cloudflare_zone_id=source.get("CLOUDFLARE_ZONE_ID", "").strip(),
+            cloudflare_purge_token_secret=source.get("CLOUDFLARE_PURGE_TOKEN_SECRET", "").strip(),
+            cloudflare_purge_token_secret_version=source.get(
+                "CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION", "latest"
+            ).strip(),
         )
