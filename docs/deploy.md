@@ -10,23 +10,24 @@ names `ograph-session-secret`, `ograph-allowlist-json`, and
 allowlist emails/slugs strictly as placeholders; never commit real values.
 
 > **Live deployment status (verified 2026-12-25):** Cloud Run service
-> `ograph-card-generator` serves revision `ograph-card-generator-00004-2zm` at
+> `ograph-card-generator` serves revision `ograph-card-generator-00005-wz2` at
 > 100% traffic with image
-> `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:9d39c25`.
-> Previous images `...:91d1317` (revision `ograph-card-generator-00003-cgf`),
-> `...:3995105` (revision `ograph-card-generator-00002-qjx`), and `...:8981177`
-> (revision `ograph-card-generator-00001-mx2`) remain in Artifact Registry for
-> rollback. Option B `app.ograph.blog` mapping/CNAME, Google-managed TLS
-> (56m 11s provisioning), GIS production origin/sign-in, Cloudflare Cache Rule
+> `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:18271b9`.
+> Previous images `...:9d39c25` (revision `ograph-card-generator-00004-2zm`),
+> `...:91d1317` (revision `ograph-card-generator-00003-cgf`), `...:3995105`
+> (revision `ograph-card-generator-00002-qjx`), and `...:8981177` (revision
+> `ograph-card-generator-00001-mx2`) remain in Artifact Registry for rollback.
+> Option B `app.ograph.blog` mapping/CNAME, Google-managed TLS (56m 11s
+> provisioning), GIS production origin/sign-in, Cloudflare Cache Rule
 > `ograph-published-assets`, the warm-cache HTML/PDF delete/purge test, the
 > public complete-card catalog endpoint (`GET /api/public/cards`), and the
-> post-`91d1317` hardening release (catalog cache, fail-closed runtime backend
-> config, namespace mutation lock/marker re-check, standard-library logging)
-> are verified. **Deferred/unverified:** Section 5 disposable
-> account-deletion/stale-session check (no disposable allowlisted Google
-> identity), manual external previewer zero `FAIL`/`WARN` check, 20 MiB
-> upload/timeout watchlist, GCS `copy()` metadata-mismatch watchlist, and
-> optional 4-concurrent upload sizing check.
+> post-`91d1317` hardening releases (catalog cache, fail-closed runtime backend
+> config, namespace mutation lock/marker re-check, standard-library logging,
+> bounded art-list header reads) are verified. **Deferred/unverified:**
+> Section 5 disposable account-deletion/stale-session check (no disposable
+> allowlisted Google identity), manual external previewer zero `FAIL`/`WARN`
+> check, 20 MiB upload/timeout watchlist, GCS `copy()` metadata-mismatch
+> watchlist, and optional 4-concurrent upload sizing check.
 
 ## 1. Topology and Cloudflare routing
 
@@ -229,7 +230,7 @@ gcloud artifacts repositories create ograph \
 SHA="$(git --no-pager rev-parse --short HEAD)"
 IMAGE="us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:${SHA}"
 
-# Active path: local Docker build/push (used for images 3995105, 91d1317, and 9d39c25).
+# Active path: local Docker build/push (used for images 3995105, 91d1317, 9d39c25, and 18271b9).
 gcloud auth configure-docker us-east1-docker.pkg.dev --quiet
 docker build --platform linux/amd64 -t "${IMAGE}" .
 docker push "${IMAGE}"
@@ -371,8 +372,9 @@ gcloud run deploy ograph-card-generator \
 - After deploy, create/inspect the Option B domain mapping and Cloudflare
   DNS-only CNAME as described in §1; keep the `ograph.blog` apex on GCS +
   Cloudflare.
-- **Live verified:** current revision `ograph-card-generator-00004-2zm`
-  (`9d39c25`); previous revisions `ograph-card-generator-00003-cgf` (`91d1317`),
+- **Live verified:** current revision `ograph-card-generator-00005-wz2`
+  (`18271b9`); previous revisions `ograph-card-generator-00004-2zm` (`9d39c25`),
+  `ograph-card-generator-00003-cgf` (`91d1317`),
   `ograph-card-generator-00002-qjx` (`3995105`), and
   `ograph-card-generator-00001-mx2` (`8981177`) remain available for rollback.
   Option B TLS became ready in 56m 11s; GIS `https://app.ograph.blog` sign-in
@@ -397,9 +399,9 @@ Confirm runtime service account, secret/env mounts, memory/CPU/concurrency,
 timeout, CPU boost, ingress, domain mapping, DNS-only CNAME to
 `ghs.googlehosted.com` with CNAME flattening off, and SHORT-SHA image tag
 (never `:latest`). Verified live on 2026-12-25 as revision
-`ograph-card-generator-00004-2zm` with image `9d39c25`; mapping/TLS ready in
+`ograph-card-generator-00005-wz2` with image `18271b9`; mapping/TLS ready in
 56m 11s, the public catalog endpoint returned complete cards only, and the
-hardening revision passed `/health`, CSP/COOP/`Cache-Control` header,
+hardening revisions passed `/health`, CSP/COOP/`Cache-Control` header,
 `/api/config`, and catalog smoke checks with zero error-level Cloud Run logs.
 
 2. **Health and GIS sign-in:**
@@ -478,10 +480,11 @@ gcloud run services update-traffic ograph-card-generator \
   sessions across code rollbacks; rotating it invalidates existing sessions.
 - Confirm traffic and revision configuration with
   `gcloud run services describe ograph-card-generator --project=ograph-blog --region=us-east1`.
-- **Current M7 rollback target:** revision `ograph-card-generator-00003-cgf`
-  (image `91d1317`) is retained in Artifact Registry; current live revision is
-  `ograph-card-generator-00004-2zm` (image `9d39c25`). Earlier revisions
-  `ograph-card-generator-00002-qjx` (image `3995105`) and
+- **Current M7 rollback target:** revision `ograph-card-generator-00004-2zm`
+  (image `9d39c25`) is retained in Artifact Registry; current live revision is
+  `ograph-card-generator-00005-wz2` (image `18271b9`). Earlier revisions
+  `ograph-card-generator-00003-cgf` (image `91d1317`),
+  `ograph-card-generator-00002-qjx` (image `3995105`), and
   `ograph-card-generator-00001-mx2` (image `8981177`) are also retained.
 
 ## 9. Troubleshooting

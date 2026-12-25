@@ -4,23 +4,25 @@ Plain-English map of the systems that run `ograph.blog` (public card/art/PDF
 storefront) and `app.ograph.blog` (private management back office).
 
 **Live deployment status (verified 2026-12-25):** the service is live on
-Cloud Run at revision `ograph-card-generator-00004-2zm` (100% traffic) with
-image `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:9d39c25`.
-Previous images `...:91d1317` (`ograph-card-generator-00003-cgf`),
-`...:3995105` (`ograph-card-generator-00002-qjx`), and `...:8981177`
+Cloud Run at revision `ograph-card-generator-00005-wz2` (100% traffic) with
+image `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:18271b9`.
+Previous images `...:9d39c25` (`ograph-card-generator-00004-2zm`),
+`...:91d1317` (`ograph-card-generator-00003-cgf`), `...:3995105`
+(`ograph-card-generator-00002-qjx`), and `...:8981177`
 (`ograph-card-generator-00001-mx2`) remain in Artifact Registry for rollback.
 Option B app mapping (`app.ograph.blog`), Google-managed TLS (certificate
 provisioned in 56m 11s), the Cloudflare DNS-only CNAME, GIS production
 origin/sign-in, the public-asset Cache Rule `ograph-published-assets`,
 warm-cache delete/purge verification, the public complete-card catalog endpoint,
-and the post-`91d1317` hardening release (catalog cache, fail-closed runtime
-backend config, namespace mutation lock/marker re-check, and standard-library
-logging) are complete. **Deferred/unverified for this rollout:** Section 5
-destructive account-deletion/stale-session live check (no disposable
-allowlisted Google identity available), manual external previewer zero
-`FAIL`/`WARN` check, 20 MiB upload/GCS timeout watchlist, GCS `copy()`
-metadata-mismatch watchlist, and optional 4-concurrent upload sizing check. See
-`docs/live_checklist.md` and `DECISIONS.md` M7 outcomes.
+and the post-`91d1317` hardening releases (catalog cache, fail-closed runtime
+backend config, namespace mutation lock/marker re-check, standard-library
+logging, and bounded art-list header reads) are complete.
+**Deferred/unverified for this rollout:** Section 5 destructive
+account-deletion/stale-session live check (no disposable allowlisted Google
+identity available), manual external previewer zero `FAIL`/`WARN` check, 20 MiB
+upload/GCS timeout watchlist, GCS `copy()` metadata-mismatch watchlist, and
+optional 4-concurrent upload sizing check. See `docs/live_checklist.md` and
+`DECISIONS.md` M7 outcomes.
 
 ## 1. At a Glance (What Lives Where)
 
@@ -190,10 +192,10 @@ names `ograph-session-secret` `:1`, `ograph-allowlist-json` `:1`, and
   `gcloud auth configure-docker us-east1-docker.pkg.dev`. Cloud Build is
   optional future CI infrastructure.
 - **Architecture & tag:** build for `linux/amd64`; tag with the short commit SHA
-  (current live image `9d39c25`; rollback images `91d1317`, `3995105`, and
-  `8981177`), **never `:latest`**, then push to
+  (current live image `18271b9`; rollback images `9d39c25`, `91d1317`,
+  `3995105`, and `8981177`), **never `:latest`**, then push to
   `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:<sha>`.
-  Live service revision is `ograph-card-generator-00004-2zm`.
+  Live service revision is `ograph-card-generator-00005-wz2`.
 - **Cloud Run settings:** `--memory=1GiB --cpu=2 --concurrency=4
   --min-instances=0 --max-instances=2 --cpu-boost --timeout=120
   --allow-unauthenticated --ingress=all`, with `--workers 1` inside the

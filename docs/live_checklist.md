@@ -6,24 +6,24 @@ put real emails, tokens, or session secrets in this file. Never modify existing
 live cards or personal namespaces.
 
 > **Verification status (2026-12-25):** live deployment completed and verified
-> on Cloud Run revision `ograph-card-generator-00004-2zm` (image `9d39c25`).
+> on Cloud Run revision `ograph-card-generator-00005-wz2` (image `18271b9`).
 > The 2026-12-25 baseline on revision `ograph-card-generator-00003-cgf` (image
 > `91d1317`) passed Option B mapping/TLS (56m 11s provisioning), GIS sign-in,
 > Cloudflare Cache Rule `ograph-published-assets`, warm-cache HTML/PDF purge
 > proof, public complete-card catalog endpoint, and disposable cleanup. The
-> hardening redeploy `9d39c25` passed `/health`, CSP/COOP/`Cache-Control`,
-> `/api/config`, and catalog smoke checks with no error-level Cloud Run logs.
-> Previous images `91d1317`, `3995105`, and `8981177` remain in Artifact
-> Registry for rollback. **Deferred/unverified for this rollout:** Section 5
-> destructive account-deletion/stale-session check (no disposable allowlisted
-> Google identity available), external previewer zero `FAIL`/`WARN` check,
-> 20 MiB upload/GCS timeout watchlist, GCS `copy()` metadata-mismatch
-> watchlist, and optional 4-concurrent upload sizing check.
+> hardening redeploys `9d39c25` and `18271b9` passed `/health`,
+> CSP/COOP/`Cache-Control`, `/api/config`, and catalog smoke checks with no
+> error-level Cloud Run logs. Previous images `9d39c25`, `91d1317`, `3995105`,
+> and `8981177` remain in Artifact Registry for rollback. **Deferred/unverified
+> for this rollout:** Section 5 destructive account-deletion/stale-session check
+> (no disposable allowlisted Google identity available), external previewer
+> zero `FAIL`/`WARN` check, 20 MiB upload/GCS timeout watchlist, GCS `copy()`
+> metadata-mismatch watchlist, and optional 4-concurrent upload sizing check.
 
 ## Deployment record
 
-- [x] Service: `ograph-card-generator` — project `ograph-blog`, region `us-east1`; revision `ograph-card-generator-00004-2zm` (100% traffic)
-- [x] Image tag is short commit SHA / release tag, **not** `:latest`: `9d39c25` (previous rollback images `91d1317`, `3995105`, and `8981177` retained)
+- [x] Service: `ograph-card-generator` — project `ograph-blog`, region `us-east1`; revision `ograph-card-generator-00005-wz2` (100% traffic)
+- [x] Image tag is short commit SHA / release tag, **not** `:latest`: `18271b9` (previous rollback images `9d39c25`, `91d1317`, `3995105`, and `8981177` retained)
 - [x] App origin: `https://app.ograph.blog`; public origin: `https://ograph.blog`
 - [x] Cloudflare routing: **Option B** — Cloud Run domain mapping + DNS-only CNAME to `ghs.googlehosted.com` (CNAME flattening off)
 - [x] Verification date: `2026-12-25`; operator: repository owner
@@ -99,7 +99,7 @@ Flag as follow-up patch triggers; do not edit `src/` during this manual run. **N
 - [x] Recorded results and deferred items below.
 
 ```text
-Deployment image/tag: 9d39c25 (revision ograph-card-generator-00004-2zm; rollback images 91d1317, 3995105, and 8981177 retained)
+Deployment image/tag: 18271b9 (revision ograph-card-generator-00005-wz2; rollback images 9d39c25, 91d1317, 3995105, and 8981177 retained)
 Verified by: repository owner
 Unverified / deferred items:
   - Section 5 disposable account deletion + stale-session checks (no disposable allowlisted identity)
