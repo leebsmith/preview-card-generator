@@ -12,9 +12,12 @@ from ograph.adapters.gcs.protocol import (
     StorageNotFound,
     StoragePreconditionFailed,
 )
+from ograph.adapters.logging import get_logger
 
 DEFAULT_GCS_TIMEOUT_SECONDS = 10.0
 DEFAULT_GCS_TRANSFER_TIMEOUT_SECONDS = 60.0
+
+logger = get_logger(__name__)
 
 
 class GoogleCloudStorage:
@@ -127,6 +130,7 @@ class GoogleCloudStorage:
             raise StorageNotFound(f"object not found during {operation}") from None
         if isinstance(exc, google_exceptions.PreconditionFailed):
             raise StoragePreconditionFailed(f"precondition failed during {operation}") from None
+        logger.warning("gcs %s failed: %s", operation, type(exc).__name__)
         raise StorageError(f"GCS {operation} failed") from None
 
     def head(self, key: str) -> ObjectInfo | None:

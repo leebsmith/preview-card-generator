@@ -21,9 +21,12 @@ from ograph.adapters.gcs.protocol import (
     StorageNotFound,
     StoragePreconditionFailed,
 )
+from ograph.adapters.logging import get_logger
 from ograph.domain.namespace import namespace_lock_key
 
 NAMESPACE_LOCK_TTL_SECONDS = 180.0
+
+logger = get_logger(__name__)
 
 
 class NamespaceLockBusyError(RuntimeError):
@@ -135,8 +138,11 @@ def release_namespace_lock(storage: ObjectStorage, handle: NamespaceLockHandle) 
     """
     try:
         storage.delete(handle.key, if_generation_match=handle.generation)
-    except (StorageNotFound, StoragePreconditionFailed, StorageError):
+    except (StorageNotFound, StoragePreconditionFailed):
+        return
+    except StorageError:
         # Busy/expired lock cleanup is best-effort; TTL prevents permanent lockout.
+        logger.warning("namespace lock release failed")
         return
 
 

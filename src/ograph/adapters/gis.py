@@ -20,7 +20,11 @@ from typing import Any, Protocol
 from google.auth import exceptions as google_auth_exceptions
 from google.oauth2 import id_token as google_id_token
 
+from ograph.adapters.logging import get_logger
+
 DEFAULT_GIS_TIMEOUT_SECONDS = 5.0
+
+logger = get_logger(__name__)
 
 
 class GisError(Exception):
@@ -388,12 +392,14 @@ class GoogleIdTokenVerifier:
         except GisError:
             raise
         except google_auth_exceptions.TransportError as exc:
+            logger.warning("google verification transport failed: %s", type(exc).__name__)
             raise GisServiceUnavailable("Google verification transport failed") from exc
         except google_auth_exceptions.GoogleAuthError as exc:
             raise GisTokenInvalid("Google ID token issuer or signature is invalid") from exc
         except ValueError as exc:
             raise GisTokenInvalid("Google ID token is invalid or expired") from exc
         except Exception as exc:
+            logger.warning("google verification failed: %s", type(exc).__name__)
             raise GisServiceUnavailable("Google verification failed") from exc
 
         if not isinstance(info, Mapping):

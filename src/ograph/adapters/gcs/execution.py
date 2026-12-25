@@ -12,6 +12,7 @@ from ograph.adapters.gcs.protocol import (
     StorageNotFound,
     StoragePreconditionFailed,
 )
+from ograph.adapters.logging import get_logger
 from ograph.domain.account import AccountDeletionError, AccountDeletionPlan
 from ograph.domain.deletion import (
     CardDeletePlan,
@@ -34,6 +35,8 @@ from ograph.domain.publishing import (
     failure_is_fatal,
     rollback_effects,
 )
+
+logger = get_logger(__name__)
 
 
 class PublishExecutionError(Exception):
@@ -139,13 +142,15 @@ def _run_rollback(
                 storage.delete(effect.key, if_generation_match=effect.if_generation_match)
             except StorageNotFound:
                 continue
-            except Exception:
+            except Exception as exc:
+                logger.warning("rollback delete failed: %s", type(exc).__name__)
                 warnings.append("rollback_delete_failed")
         elif isinstance(effect, PurgeUrls):
             if purge is not None:
                 try:
                     purge(effect.urls)
                 except Exception:
+                    logger.warning("rollback cache purge failed")
                     warnings.append("cache_purge_failed")
     return tuple(warnings)
 
@@ -200,14 +205,16 @@ def _recover_committed_write(
     if isinstance(step, CopyPdf) and progress.content_pdf_generation is None:
         try:
             committed = storage.head(step.destination_key)
-        except Exception:
+        except Exception as exc:
+            logger.warning("publish recovery head check failed: %s", type(exc).__name__)
             return progress
         if committed is not None:
             return replace(progress, content_pdf_generation=committed.generation)
     elif isinstance(step, WriteCardHtml) and progress.card_html_generation is None:
         try:
             committed = storage.head(step.key)
-        except Exception:
+        except Exception as exc:
+            logger.warning("publish recovery head check failed: %s", type(exc).__name__)
             return progress
         if committed is not None:
             return replace(progress, card_html_generation=committed.generation)
@@ -287,8 +294,10 @@ def execute_publish_plan(
         except Exception as exc:
             if not failure_is_fatal(plan, index):
                 if isinstance(step, PurgeUrls):
+                    logger.warning("cache purge failed after publish")
                     warnings.append("cache_purge_failed")
                 else:
+                    logger.warning("staged PDF cleanup failed after publish")
                     warnings.append("staged_pdf_cleanup_failed")
                 continue
             progress = _recover_committed_write(storage, step, exc, progress)
@@ -374,6 +383,7 @@ def execute_account_deletion_plan(
                 removed_count=len(removed),
             ) from exc
         except Exception as exc:
+            logger.warning("account deletion delete failed: %s", type(exc).__name__)
             raise AccountDeletionError(
                 "Account deletion failed; retry to finish cleaning up.",
                 removed_count=len(removed),
@@ -382,6 +392,7 @@ def execute_account_deletion_plan(
     try:
         remaining = storage.list(plan.prefix)
     except Exception as exc:
+        logger.warning("account deletion verification failed: %s", type(exc).__name__)
         raise AccountDeletionError(
             "Account deletion verification failed; retry to finish cleaning up.",
             removed_count=len(removed),
@@ -399,6 +410,7 @@ def execute_account_deletion_plan(
             continue
         unexpected.append(info.key)
     if unexpected:
+        logger.warning("account deletion aborted: unexpected objects remain")
         raise AccountDeletionError(
             "Account deletion aborted: namespace contents changed concurrently; retry.",
             removed_count=len(removed),
@@ -421,6 +433,7 @@ def execute_account_deletion_plan(
             except Exception:
                 still_marker = object()
             if still_marker is not None:
+                logger.warning("account deletion marker delete failed: %s", type(exc).__name__)
                 raise AccountDeletionError(
                     "Account deletion failed; retry to finish cleaning up.",
                     removed_count=len(removed),
@@ -431,6 +444,7 @@ def execute_account_deletion_plan(
         try:
             purge(plan.purge_urls)
         except Exception:
+            logger.warning("account deletion cache purge failed")
             warnings.append("cache_purge_failed")
     return CleanupOutcome(removed_keys=tuple(removed), warnings=tuple(warnings))
 
@@ -498,6 +512,7 @@ def execute_cleanup_plan(
                     try:
                         purge(step.urls)
                     except Exception:
+                        logger.warning("cleanup cache purge failed")
                         warnings.append("cache_purge_failed")
             else:
                 # Cleanup plans never contain publish-only effects.

@@ -208,6 +208,11 @@ names `ograph-session-secret` `:1`, `ograph-allowlist-json` `:1`, and
   owns the 1-day Edge TTL / 1-minute Browser TTL and no-cache TTL for 404–599;
   GCS objects use `private, max-age=0`; `CloudflareHttpPurger` is the single
   purge authority. `NAMESPACE_MARKER_CACHE_CONTROL` remains `public, max-age=60`.
+- **Logging boundary:** adapters use standard-library logging via
+  `src/ograph/adapters/logging.py` under the `ograph.*` logger namespace. Log
+  lines carry operation names and exception class names only (never secret
+  values, tokens, signed URLs, or raw payloads); handlers/formatting remain owned
+  by the process runtime.
 - **Timeout note:** `--timeout=120` is initial; `--timeout=300` is an acceptable
   alternative. Only if app traffic is later orange-cloud proxied (Option A)
   does Cloudflare's ~100 s proxy timeout apply to app requests; a slow upload

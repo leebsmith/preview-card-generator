@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 
@@ -129,7 +130,8 @@ def test_http_purger_refreshes_cached_token_once_on_401_or_403() -> None:
         assert "tok" not in str(excinfo.value)
 
 
-def test_http_purger_error_redaction_and_response_validation() -> None:
+def test_http_purger_error_redaction_and_response_validation(caplog) -> None:
+    caplog.set_level(logging.WARNING, logger="ograph")
     transport = _RecordingTransport([PurgeHttpResponse(200, b'{"success": false}')])
     purger = CloudflareHttpPurger(
         zone_id="zone-secret",
@@ -183,6 +185,10 @@ def test_http_purger_error_redaction_and_response_validation() -> None:
     assert "zone-secret" not in message
     assert "super-token" not in message
     assert "cloudflare.com" not in message
+    assert "zone-secret" not in caplog.text
+    assert "super-token" not in caplog.text
+    assert "cloudflare.com" not in caplog.text
+    assert "RuntimeError" in caplog.text
 
 
 def test_http_purger_empty_urls_and_credential_failures() -> None:

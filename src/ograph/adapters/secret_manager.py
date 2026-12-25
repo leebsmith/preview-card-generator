@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
+from ograph.adapters.logging import get_logger
+
 DEFAULT_SECRET_TIMEOUT_SECONDS = 5.0
+
+logger = get_logger(__name__)
 
 
 class SecretAccessError(RuntimeError):
@@ -115,7 +119,8 @@ class GoogleSecretManagerAccessor:
             )
             payload = response.payload
             data = payload.data
-        except Exception:
+        except Exception as exc:
+            logger.warning("secret access failed for %s: %s", name, type(exc).__name__)
             raise SecretAccessError(f"unable to access secret {name}") from None
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise SecretAccessError(f"secret {name} is malformed")

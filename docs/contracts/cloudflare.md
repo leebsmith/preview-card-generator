@@ -94,9 +94,9 @@ the Milestone 6 HTTP purge adapter, and the Milestone 7 Cache Rule amendment.
   Secret Manager accessor. If Cloudflare returns HTTP `401`/`403` for a cached
   token, the client performs one bounded token refresh and retries that batch
   once; no general retry loop exists.
-- Error messages are static and redacted: they never include the bearer token,
-  zone ID, request URLs, raw API response bodies, or underlying transport
-  exception text.
+- Error messages and warning logs are static and redacted: they never include
+  the bearer token, zone ID, request URLs, raw API response bodies, or underlying
+  transport exception text (logs record operation/exception class only).
 
 ## Failure behavior
 

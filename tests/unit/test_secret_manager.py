@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -52,7 +53,9 @@ def test_google_accessor_rejects_empty_values(data: bytes) -> None:
         accessor.access_secret("cf-token")
 
 
-def test_google_accessor_rejects_malformed_payload_and_sanitizes_transport_error() -> None:
+def test_google_accessor_rejects_malformed_payload_and_sanitizes_transport_error(caplog) -> None:
+    caplog.set_level(logging.WARNING, logger="ograph")
+
     class MalformedClient:
         def access_secret_version(self, *, request: dict, timeout: float):
             del request, timeout
@@ -75,6 +78,8 @@ def test_google_accessor_rejects_malformed_payload_and_sanitizes_transport_error
     with pytest.raises(SecretAccessError) as excinfo:
         failing.access_secret("cf-token")
     assert "super-secret-value" not in str(excinfo.value)
+    assert "super-secret-value" not in caplog.text
+    assert "RuntimeError" in caplog.text
 
     with pytest.raises(SecretAccessError):
         GoogleSecretManagerAccessor("proj", client=_FakeClient(b"x")).access_secret("bad/name")

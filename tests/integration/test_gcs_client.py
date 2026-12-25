@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from google.api_core import exceptions as google_exceptions
 
@@ -442,7 +444,8 @@ def test_list_consumes_pages_filters_trailing_slash_prefix_and_sorts() -> None:
     assert "bearer token secret" not in str(excinfo.value)
 
 
-def test_head_maps_404_and_sanitizes_sdk_errors() -> None:
+def test_head_maps_404_and_sanitizes_sdk_errors(caplog) -> None:
+    caplog.set_level(logging.WARNING, logger="ograph")
     bucket = _FakeBucket()
     client = GoogleCloudStorage(bucket)
     bucket.get_blob_error = google_exceptions.NotFound("missing key")
@@ -451,6 +454,8 @@ def test_head_maps_404_and_sanitizes_sdk_errors() -> None:
     with pytest.raises(StorageError) as excinfo:
         client.head("k")
     assert "signed-url-secret" not in str(excinfo.value)
+    assert "signed-url-secret" not in caplog.text
+    assert "Forbidden" in caplog.text
 
 
 def test_from_settings_uses_adc_client_and_bucket(monkeypatch) -> None:

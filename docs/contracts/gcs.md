@@ -85,7 +85,8 @@ Error mapping and sanitization:
 - GCS `412` / precondition failures map to `StoragePreconditionFailed`.
 - Other SDK/transport errors map to a generic sanitized `StorageError` message
   (operation name only); credentials, signed URLs, tokens, and raw payloads are
-  never included in error strings.
+  never included in error strings or warning logs (logs record operation and
+  exception class only).
 
 ## Cache-control and shared-cache behavior
 

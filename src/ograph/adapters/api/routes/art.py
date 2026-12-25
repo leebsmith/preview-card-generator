@@ -32,6 +32,7 @@ from ograph.adapters.gcs import (
     StorageError,
     StoragePreconditionFailed,
 )
+from ograph.adapters.logging import get_logger
 from ograph.domain.art import (
     art_public_url,
     build_art_references,
@@ -49,6 +50,8 @@ from ograph.domain.cards import (
     sniff_raster,
     validate_art_filename,
 )
+
+logger = get_logger(__name__)
 
 router = APIRouter()
 
@@ -349,6 +352,7 @@ def delete_art(
         try:
             purge((url,))
         except Exception:
+            logger.warning("art delete cache purge failed")
             warnings.append("cache_purge_failed")
     return ArtDeleteResponse(
         deleted=ArtDeletedSummary(filename=filename, url=url),

@@ -9,10 +9,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
+from ograph.adapters.logging import get_logger
 from ograph.adapters.secret_manager import SecretAccessor
 
 DEFAULT_PURGE_BATCH_SIZE = 30
 DEFAULT_CLOUDFLARE_TIMEOUT_SECONDS = 5.0
+
+logger = get_logger(__name__)
 
 
 class CloudflarePurgeError(RuntimeError):
@@ -98,7 +101,8 @@ class UrllibCloudflareTransport:
             except Exception:
                 error_body = b""
             return PurgeHttpResponse(status=int(exc.code), body=error_body)
-        except Exception:
+        except Exception as exc:
+            logger.warning("cloudflare purge request failed: %s", type(exc).__name__)
             raise CloudflarePurgeError("Cloudflare purge request failed") from None
 
 
@@ -168,7 +172,8 @@ class CloudflareHttpPurger:
                 self._secret_name,
                 version=self._secret_version,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("cloudflare purge credential retrieval failed: %s", type(exc).__name__)
             raise CloudflarePurgeError("Cloudflare purge credentials are unavailable") from None
         if not isinstance(token, str) or not token.strip():
             raise CloudflarePurgeError("Cloudflare purge credentials are unavailable")
@@ -201,7 +206,8 @@ class CloudflareHttpPurger:
         body = json.dumps({"files": list(batch)}).encode("utf-8")
         try:
             response = self._transport(url, headers=headers, body=body, timeout=self._timeout)
-        except Exception:
+        except Exception as exc:
+            logger.warning("cloudflare purge request failed: %s", type(exc).__name__)
             raise CloudflarePurgeError("Cloudflare purge request failed") from None
         return int(response.status), bytes(response.body)
 
@@ -249,6 +255,7 @@ class CloudflareHttpPurger:
             if not self._response_success(status, body):
                 if status in (401, 403):
                     self._token = None
+                logger.warning("cloudflare purge rejected with HTTP %s", status)
                 if 200 <= status < 300:
                     raise CloudflarePurgeError("Cloudflare purge API reported failure")
                 raise CloudflarePurgeError(f"Cloudflare purge failed with HTTP {status}")
