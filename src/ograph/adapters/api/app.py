@@ -13,7 +13,7 @@ from starlette.responses import FileResponse
 from ograph.adapters.api.config import ApiSettings, ConfigError
 from ograph.adapters.api.deps import SESSION_EXPIRED_MESSAGE, resolve_session
 from ograph.adapters.api.errors import error_response, register_exception_handlers
-from ograph.adapters.api.routes import account, art, auth, cards, health, staging
+from ograph.adapters.api.routes import account, art, auth, cards, catalog, health, staging
 from ograph.adapters.api.security import (
     cache_control_for_path,
     clear_session_cookie,
@@ -188,6 +188,7 @@ def create_app(
     register_exception_handlers(app)
 
     app.include_router(health.router)
+    app.include_router(catalog.router)
     app.include_router(auth.router)
     app.include_router(cards.router)
     app.include_router(staging.router)

@@ -132,6 +132,14 @@ keeps the default `*.run.app` URL reachable, but GIS + `APP_ORIGIN` block browse
 sign-in from `run.app`; unauthenticated `/health` and static assets remain
 exposed there.
 
+The app also exposes an unauthenticated read-only public catalog at
+`GET https://app.ograph.blog/api/public/cards`, used by the external previewer
+to discover namespaces and complete cards. It derives results live from the
+bucket listing (no manifest/pointer object), returning only valid strict
+namespace/card slugs with paired HTML + PDF (`Live`), excluding incomplete
+cards, dangling PDFs, `_staging/`, `_namespace.json`, markers, nested keys,
+card art, and legacy non-conforming stems; no emails/allowlist data are exposed.
+
 **Option B ("Preview") constraints:** Cloud Run domain mapping is a Preview
 feature with **no formal SLA**, potential extra latency, older TLS 1.0/1.1 not
 disabled server-side, and initial Google-managed certificate provisioning that

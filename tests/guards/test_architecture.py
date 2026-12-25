@@ -144,6 +144,7 @@ def test_api_routes_are_limited_to_get_and_post() -> None:
         "/api/session": {"GET"},
         "/api/auth/google": {"POST"},
         "/api/auth/signout": {"POST"},
+        "/api/public/cards": {"GET"},
         "/api/cards": {"GET", "POST"},
         "/api/cards/delete": {"POST"},
         "/api/cards/dangling-pdf/cleanup": {"POST"},

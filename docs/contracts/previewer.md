@@ -18,7 +18,25 @@ generated cards must satisfy to receive zero `FAIL` and zero `WARN`.
 - Preview image: flat `https://ograph.blog/<user>/card_art/<file>` matching the card's `<user>` (legacy root/nested paths fail; `/api/image` rejects with `400`)
 - Linked PDF: `https://ograph.blog/<user>/content/<slug>.pdf` matching the card's `<user>`
 - `og:url` must identify the card HTML page itself, never `/content/` or `.pdf`.
-- Previewer resolves shorthand against `maxutilitarian`, rejects traversal and non-`ograph.blog` hosts, and refuses cross-host redirects.
+- Current previewer resolves shorthand against `maxutilitarian`; the planned previewer update removes that hardcoded namespace and selects namespace/card from the public catalog below. It rejects traversal and non-`ograph.blog` hosts and refuses cross-host redirects.
+
+## Public card catalog endpoint
+
+The generator exposes an unauthenticated read-only endpoint for previewer discovery:
+
+- `GET https://app.ograph.blog/api/public/cards`
+- Response shape: `{"namespaces": [{"namespace": "<namespace>", "cards": ["<card-slug>"]}]}`
+- Returns sorted namespaces with at least one valid complete bundle: strict
+  namespace/card slugs where direct `<namespace>/cards/<slug>.html` is paired
+  with `<namespace>/content/<slug>.pdf` (`Live` state).
+- Excludes incomplete cards, dangling PDFs, `_staging/`, `_namespace.json`,
+  folder markers, nested keys, `card_art/`, and legacy non-conforming stems. No
+  emails or allowlist data are returned.
+- Derived live from the GCS object listing using the app's bucket-scoped
+  runtime service account; no manifest or pointer object is stored (preserves
+  Decision 8). No auth/CSRF/CORS is required for this GET.
+- Previewer should allowlist this exact URL in its SSRF-guarded fetcher and fetch
+  it server-side; do not grant anonymous GCS bucket listing.
 
 ## Zero-FAIL / zero-WARN requirements
 

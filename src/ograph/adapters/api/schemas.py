@@ -514,3 +514,25 @@ class AccountDeleteResponse(BaseModel):
 
     deleted: DeletedAccountSummary
     warnings: list[str] = Field(default_factory=list)
+
+
+class CatalogNamespaceItem(BaseModel):
+    """One discoverable namespace in the public card catalog.
+
+    Attributes:
+        namespace: Public namespace slug.
+        cards: Sorted complete-bundle card slugs under the namespace.
+    """
+
+    namespace: str
+    cards: list[str]
+
+
+class PublicCatalogResponse(BaseModel):
+    """Response for the unauthenticated public card catalog.
+
+    Attributes:
+        namespaces: Sorted namespaces that have at least one complete card.
+    """
+
+    namespaces: list[CatalogNamespaceItem]
