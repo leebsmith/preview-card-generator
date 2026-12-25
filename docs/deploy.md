@@ -9,13 +9,18 @@ names `ograph-session-secret`, `ograph-allowlist-json`, and
 (`<gis-client-id>`), `CLOUDFLARE_ZONE_ID` (`<cloudflare-zone-id>`), and personal
 allowlist emails/slugs strictly as placeholders; never commit real values.
 
-> **Live status as of commit `8981177`:** all live deployment steps below —
-> enabling GCP APIs, creating/granting Secret Manager secrets, building/pushing
-> the image, deploying Cloud Run, creating the Option B domain mapping, setting
-> the Cloudflare DNS-only CNAME, updating GIS OAuth origins, and completing
-> `docs/live_checklist.md` — are **pending live verification**. The destructive
-> account-deletion live check is deferred/unverified because no disposable
-> allowlisted Google identity is available.
+> **Live deployment status (verified 2026-12-25):** Cloud Run service
+> `ograph-card-generator` serves revision `ograph-card-generator-00002-qjx` at
+> 100% traffic with image
+> `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:3995105`;
+> `...:8981177` remains in Artifact Registry for rollback. Option B
+> `app.ograph.blog` mapping/CNAME, Google-managed TLS (56m 11s provisioning),
+> GIS production origin/sign-in, Cloudflare Cache Rule `ograph-published-assets`,
+> and the warm-cache HTML/PDF delete/purge test are verified. **Deferred/
+> unverified:** Section 5 disposable account-deletion/stale-session check (no
+> disposable allowlisted Google identity), manual external previewer zero
+> `FAIL`/`WARN` check, 20 MiB upload/timeout watchlist, GCS `copy()`
+> metadata-mismatch watchlist, and optional 4-concurrent upload sizing check.
 
 ## 1. Topology and Cloudflare routing
 
@@ -27,6 +32,26 @@ allowlist emails/slugs strictly as placeholders; never commit real values.
 - The production GIS OAuth Web Client must have `https://app.ograph.blog` added
   manually under Authorized JavaScript Origins alongside the existing local dev
   origin (`http://localhost:8000`). No Client Secret is used.
+
+### Public-asset caching (Cloudflare zone `ograph.blog`)
+
+Public storefront caching is independent of the `app.ograph.blog` routing
+options below; do not confuse the two “Option A” usages.
+
+- Cloudflare Cache Rule `ograph-published-assets` (order **First**):
+  - Expression:
+    `(http.host eq "ograph.blog" and not (http.request.uri.path contains "/_staging/") and not ends_with(http.request.uri.path, "/_namespace.json") and ((http.request.uri.path contains "/cards/" and ends_with(http.request.uri.path, ".html")) or (http.request.uri.path contains "/content/" and ends_with(http.request.uri.path, ".pdf")) or (http.request.uri.path contains "/card_art/")))`
+  - Cache eligibility: Eligible for cache
+  - Edge TTL: Ignore cache-control header and use 1 day
+  - Status code TTL: 404 to 599 → No cache
+  - Browser TTL: Override origin and use 1 minute
+  - Excludes `_staging/` and `_namespace.json`.
+- Origin GCS objects are written with `TARGET_CACHE_CONTROL = "private, max-age=0"`
+  (`src/ograph/domain/cards.py`), preventing Google's shared cache from serving
+  deleted objects after Cloudflare purge. `CloudflareHttpPurger` remains the
+  single purge authority. Cached edge responses show `cache-control: private,
+  max-age=60` from the Browser TTL override. `NAMESPACE_MARKER_CACHE_CONTROL`
+  stays `public, max-age=60`.
 
 ### Active deployment path: Option B — Cloud Run domain mapping + Cloudflare DNS-only
 
@@ -183,10 +208,12 @@ Active target: project `ograph-blog`, region `us-east1`, service
 `ograph-card-generator`, Artifact Registry repository `ograph` (the GCS bucket
 remains multi-region `US`).
 
-Prerequisites (manual, outside this repo): enable `run.googleapis.com`,
-`artifactregistry.googleapis.com`, and `cloudbuild.googleapis.com`; create the
-Artifact Registry Docker repository if needed; ensure your deploying identity
-can build/push and deploy.
+Prerequisites (manual, outside this repo): enable `run.googleapis.com` and
+`artifactregistry.googleapis.com`; create the Artifact Registry Docker repository
+if needed; ensure your deploying identity can build/push and deploy.
+`cloudbuild.googleapis.com` is currently disabled on `ograph-blog` and is not
+required for the active path; Cloud Build remains an optional future CI path
+(enable it first if you choose to use `gcloud builds submit`).
 
 ```bash
 gcloud artifacts repositories create ograph \
@@ -195,6 +222,17 @@ gcloud artifacts repositories create ograph \
 
 SHA="$(git --no-pager rev-parse --short HEAD)"
 IMAGE="us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:${SHA}"
+
+# Active path: local Docker build/push (used for image 3995105).
+gcloud auth configure-docker us-east1-docker.pkg.dev --quiet
+docker build --platform linux/amd64 -t "${IMAGE}" .
+docker push "${IMAGE}"
+```
+
+Optional future CI path (requires enabling Cloud Build API):
+
+```bash
+gcloud services enable cloudbuild.googleapis.com --project=ograph-blog
 gcloud builds submit --project=ograph-blog --tag="${IMAGE}" .
 ```
 
@@ -255,6 +293,11 @@ done
 
 Never pass the purge token value in env vars or committed files; reference the
 existing `cloudflare-cache-purge-token` secret by name.
+
+**Live verified (2026-12-25):** `ograph-session-secret:1` and
+`ograph-allowlist-json:1` are mounted, and secret-scoped
+`roles/secretmanager.secretAccessor` bindings exist for those two secrets and
+`cloudflare-cache-purge-token` (no project-level Storage/Secret roles).
 
 ## 6. Cloud Run service configuration and sizing
 
@@ -318,6 +361,10 @@ gcloud run deploy ograph-card-generator \
 - After deploy, create/inspect the Option B domain mapping and Cloudflare
   DNS-only CNAME as described in §1; keep the `ograph.blog` apex on GCS +
   Cloudflare.
+- **Live verified:** current revision `ograph-card-generator-00002-qjx`
+  (`3995105`); previous revision `ograph-card-generator-00001-mx2` (`8981177`)
+  remains available for rollback. Option B TLS became ready in 56m 11s; GIS
+  `https://app.ograph.blog` sign-in succeeded.
 
 ## 7. Live verification and M6 carry-over watchlist
 
@@ -336,7 +383,9 @@ gcloud beta run domain-mappings describe \
 Confirm runtime service account, secret/env mounts, memory/CPU/concurrency,
 timeout, CPU boost, ingress, domain mapping, DNS-only CNAME to
 `ghs.googlehosted.com` with CNAME flattening off, and SHORT-SHA image tag
-(never `:latest`).
+(never `:latest`). Verified live on 2026-12-25 as revision
+`ograph-card-generator-00002-qjx` with image `3995105`; mapping/TLS ready in
+56m 11s.
 
 2. **Health and GIS sign-in:**
    - `curl -fsS https://app.ograph.blog/health` → `200 {"status":"ok"}`.
@@ -354,33 +403,39 @@ timeout, CPU boost, ingress, domain mapping, DNS-only CNAME to
      `CF-Cache-Status`/Cloudflare cache header is expected; if later orange-cloud
      Option A is used, expect `CF-Cache-Status: DYNAMIC` or `BYPASS`.
 
-4. **M6 carry-over live checks (flag as follow-up patch triggers; do not edit `src/` now):**
-   - Test uploading and republishing a full 20 MiB synthetic `%PDF-` payload
-     (plus optional 4-concurrent-upload sizing test) against real GCS to confirm
-     whether `DEFAULT_GCS_TIMEOUT_SECONDS = 10.0` in
+4. **Deferred/unverified for this rollout — M6 carry-over live checks (follow-up patch triggers; do not edit `src/` now):**
+   - No 20 MiB upload/timeout or GCS `copy()` live results are recorded for this
+     rollout. When run, test uploading and republishing a full 20 MiB synthetic
+     `%PDF-` payload (plus optional 4-concurrent-upload sizing test) against real
+     GCS to confirm whether `DEFAULT_GCS_TIMEOUT_SECONDS = 10.0` in
      `src/ograph/adapters/gcs/client.py` is adequate; if tight, split metadata
      vs. payload timeouts rather than raising the global timeout blindly.
-   - Exercise `copy()` in `src/ograph/adapters/gcs/client.py` against real GCS
-     when destination metadata differs (remember `copied_blob.patch()` runs
-     without a precondition).
+   - When run, exercise `copy()` in `src/ograph/adapters/gcs/client.py` against
+     real GCS when destination metadata differs (remember `copied_blob.patch()`
+     runs without a precondition).
 
-5. **Warm-cache purge proof:**
+5. **Warm-cache purge proof (verified live 2026-12-25):**
    - Publish a disposable smoke card in an allowlisted namespace (read-only
      non-touch check for existing content:
      `curl -I https://ograph.blog/maxutilitarian/cards/abstract-scene-2.html`
      → `200`; never modify existing live cards).
-   - Run `curl -I` on the smoke card's PDF URL **twice** so the second response
-     confirms `CF-Cache-Status: HIT`.
-   - Then delete the card through the UI and confirm `404` on card HTML and PDF
-     (proving purge invalidated a warm cache, not an uncached miss) while the
-     art URL remains `200`.
+   - Run GET header checks on the smoke card HTML and PDF URLs **twice** so the
+     second responses confirm `CF-Cache-Status: HIT` (observed HTML/PDF HIT with
+     climbing `Age`; edge header `cache-control: private, max-age=60`).
+   - Delete the card through the UI and confirm bare card HTML and PDF return
+     `404` immediately (`MISS` then `EXPIRED`; no stale `200`/climbing `Age`),
+     cache-busted PDF returns `404` (`MISS`) confirming GCS origin deletion,
+     and the art URL remains `200`. Disposable test objects
+     (`m7-purge-check.html`, `m7-purge-check.pdf`, `m-7-purge-check.png`) were
+     cleaned up.
 
-6. **Manual previewer check:**
-   - Run `make -C ~/Development/preview-card-previewer run` (never modify/import
+6. **Deferred/unverified for this rollout — manual previewer check:**
+   - Not run/recorded for this rollout. When run, use
+     `make -C ~/Development/preview-card-previewer run` (never modify/import
      the previewer).
    - Inspect
      `http://127.0.0.1:8080/api/inspect?card=<namespace>/cards/<smoke-slug>&refresh=1`
-     and confirm zero `FAIL` and zero `WARN`.
+     (or the browser UI `/?card=...`) and confirm zero `FAIL` and zero `WARN`.
 
 7. **Deferred/unverified for this rollout — disposable account-deletion and
    stale-session check:**
@@ -408,6 +463,9 @@ gcloud run services update-traffic ograph-card-generator \
   sessions across code rollbacks; rotating it invalidates existing sessions.
 - Confirm traffic and revision configuration with
   `gcloud run services describe ograph-card-generator --project=ograph-blog --region=us-east1`.
+- **Current M7 rollback target:** revision `ograph-card-generator-00001-mx2`
+  (image `8981177`) is retained in Artifact Registry; current live revision is
+  `ograph-card-generator-00002-qjx` (image `3995105`).
 
 ## 9. Troubleshooting
 
@@ -425,5 +483,11 @@ gcloud run services update-traffic ograph-card-generator \
 - **Purge warnings:** confirm runtime service account has secret-scoped access
   to the purge token secret and `CLOUDFLARE_ZONE_ID` is correct; purge failures
   are non-fatal warnings by design.
+- **Deleted object still returns `200` with rising `Age`:** confirm origin
+  objects have `Cache-Control: private, max-age=0`, Cache Rule
+  `ograph-published-assets` owns the 1-day edge TTL with 404–599 no-cache, and
+  `CloudflareHttpPurger` purged the URL; do not revert to `public,
+  max-age=60, s-maxage=86400` (lets Google's shared GCS cache serve deleted
+  objects).
 - **Upload OOM/503:** lower `--concurrency` or increase `--memory` after
   checking Cloud Run metrics; do not increase workers inside one container.

@@ -60,4 +60,6 @@ URL does not match the `/content/` PDF candidate heuristic.
   `proxy/validator.py`, `proxy/parser.py`, or `proxy/resolver.py`.
 - Any `FAIL` or `WARN` from manual previewer inspection after deployment.
 - Manual live check only: `make -C ~/Development/preview-card-previewer run`, then
-  inspect `http://127.0.0.1:8080/?card=<user>/cards/<slug>.html&refresh=1`.
+  inspect either the browser UI
+  `http://127.0.0.1:8080/?card=<user>/cards/<slug>.html&refresh=1` or the JSON
+  API `http://127.0.0.1:8080/api/inspect?card=<user>/cards/<slug>.html&refresh=1`.

@@ -32,9 +32,11 @@ real adapter protocol, failure mapping, and account-teardown invariants.
 - The runtime service account has no project-level Storage roles and only
   bucket-scoped `roles/storage.objectUser` on the configured bucket. A negative
   test against another bucket returned `403` on `storage.objects.list`.
-- Runtime Secret Manager access is secret-scoped to the Cloudflare purge token
-  only; no raw Cloudflare purge token or Google client secret is stored in
-  `.env`.
+- At M0, runtime Secret Manager access was secret-scoped to the Cloudflare purge
+  token only; Milestone 7 added secret-scoped `roles/secretmanager.secretAccessor`
+  bindings for `ograph-session-secret` and `ograph-allowlist-json` (see
+  `DECISIONS.md` M7 outcomes). No raw Cloudflare purge token or Google client
+  secret is stored in `.env`.
 - Pre-existing namespaces may contain zero-byte folder-marker objects ending in
   `/`; all card, art, staging, and dangling-PDF listings ignore keys ending in
   `/`.
@@ -83,6 +85,20 @@ Error mapping and sanitization:
 - Other SDK/transport errors map to a generic sanitized `StorageError` message
   (operation name only); credentials, signed URLs, tokens, and raw payloads are
   never included in error strings.
+
+## Cache-control and shared-cache behavior
+
+- Published card HTML, paired content PDFs, `card_art/` uploads, and staged PDFs
+  are written with `TARGET_CACHE_CONTROL = "private, max-age=0"`.
+- Cloudflare Cache Rule `ograph-published-assets` (see
+  `docs/contracts/cloudflare.md`) owns the 1-day edge TTL and 1-minute browser
+  TTL for public `ograph.blog` assets; `CloudflareHttpPurger` remains the single
+  purge authority.
+- This origin policy prevents Google's shared GCS object cache from serving
+  deleted objects with climbing `Age` after Cloudflare purge (observed during
+  M7 with the previous `public, max-age=60, s-maxage=86400` metadata).
+- `NAMESPACE_MARKER_CACHE_CONTROL` remains `public, max-age=60` for the internal
+  `_namespace.json` marker, which is excluded from the public Cache Rule.
 
 ## Failure behavior and invariants
 
@@ -147,3 +163,5 @@ expiry or re-sign-in, but cannot write markerless objects.
 - GCS error classes/messages changing such that 404/412 mapping or sanitization
   drifts.
 - Any real cloud calls appearing in automated tests or default local runs.
+- Published objects drifting away from `private, max-age=0` cache-control
+  metadata or Cloudflare Cache Rule exclusions/TTLs changing.

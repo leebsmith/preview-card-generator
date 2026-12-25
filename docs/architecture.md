@@ -3,23 +3,27 @@
 Plain-English map of the systems that run `ograph.blog` (public card/art/PDF
 storefront) and `app.ograph.blog` (private management back office).
 
-**Live status as of commit `8981177`:** the container, offline test suite, and
-deployment runbooks are committed, but the entire live deployment sequence is
-**pending live verification**. This includes enabling GCP APIs, creating and
-granting Secret Manager secrets, building/pushing the SHA-tagged image,
-deploying Cloud Run, creating the Option B domain mapping, setting the
-Cloudflare DNS-only CNAME to `ghs.googlehosted.com`, updating GIS OAuth
-origins, and completing `docs/live_checklist.md` together as one pending
-rollout. The destructive account-deletion live test (`POST /api/account/delete`)
-is intentionally **deferred/unverified** because no disposable allowlisted
-Google identity is available for this rollout.
+**Live deployment status (verified 2026-12-25):** the service is live on
+Cloud Run at revision `ograph-card-generator-00002-qjx` (100% traffic) with
+image `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:3995105`.
+The initial image `...:8981177` (`ograph-card-generator-00001-mx2`) remains in
+Artifact Registry for rollback. Option B app mapping (`app.ograph.blog`),
+Google-managed TLS (certificate provisioned in 56m 11s), the Cloudflare
+DNS-only CNAME, GIS production origin/sign-in, the public-asset Cache Rule
+`ograph-published-assets`, and warm-cache delete/purge verification are
+complete. **Deferred/unverified for this rollout:** Section 5 destructive
+account-deletion/stale-session live check (no disposable allowlisted Google
+identity available), manual external previewer zero `FAIL`/`WARN` check,
+20 MiB upload/GCS timeout watchlist, GCS `copy()` metadata-mismatch watchlist,
+and optional 4-concurrent upload sizing check. See `docs/live_checklist.md`
+and `DECISIONS.md` M7 outcomes.
 
 ## 1. At a Glance (What Lives Where)
 
 | System | Role in this app | Main gotcha |
 | --- | --- | --- |
 | **GoDaddy** | Domain registrar for `ograph.blog` (registration/billing only). | DNS edits in GoDaddy are ignored because the domain's nameservers are delegated to Cloudflare. Make DNS changes in Cloudflare. |
-| **Cloudflare** | Authoritative DNS for the zone; proxied TLS front end + CDN for public `https://ograph.blog` content; DNS-only CNAME for `https://app.ograph.blog` (Option B). | Keep the `ograph.blog` apex on GCS, never Cloud Run. For `ograph.blog` content orange-cloud proxying caches/terminates TLS; `app.ograph.blog` is **DNS only** in Option B. If app traffic is ever orange-cloud proxied (Option A), Rocket Loader, Email Address Obfuscation, Auto Minify, Web Analytics, and Zaraz inject scripts/minify HTML that violate the strict CSP. CLI defaults often point at `us-east4` while this service deploys to `us-east1`. |
+| **Cloudflare** | Authoritative DNS for the zone; proxied TLS front end + CDN + Cache Rule `ograph-published-assets` for public `https://ograph.blog` content; DNS-only CNAME to `ghs.googlehosted.com` for `https://app.ograph.blog` (routing Option B). | Keep the `ograph.blog` apex on GCS, never Cloud Run. Public caching uses origin GCS metadata `private, max-age=0` and the Cache Rule (Edge TTL 1 day, Browser TTL override 1 minute, 404–599 no-cache, excludes `_staging/` and `_namespace.json`). Do not confuse this public-asset cache layer with app-host routing Option A/B/C. If app traffic is ever orange-cloud proxied (routing Option A), Rocket Loader, Email Address Obfuscation, Auto Minify, Web Analytics, and Zaraz inject scripts/minify HTML that violate the strict CSP. CLI defaults often point at `us-east4` while this service deploys to `us-east1`. |
 | **Google Search Console** | Search visibility/ownership checks for the public `ograph.blog` domain only; not in the runtime request path. | DNS TXT verification records must be added in Cloudflare (the authoritative DNS), not GoDaddy. It does not control app routing or TLS. |
 | **GCP IAM & Secret Manager** | Project `ograph-blog`; least-privilege runtime service account `ograph-app@ograph-blog.iam.gserviceaccount.com`; secrets `ograph-session-secret`, `ograph-allowlist-json`, and `cloudflare-cache-purge-token`. | No project-level roles. Bucket-scoped `roles/storage.objectUser` on `gs://ograph.blog`; secret-scoped `roles/secretmanager.secretAccessor` on each secret. Bind IAM before `gcloud run deploy --set-secrets`. Create/mount `SESSION_SECRET` and `ALLOWLIST_JSON` with numeric `:1` pins and no trailing newline (`printf '%s'`); keep `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest`. |
 | **Docker & Artifact Registry** | Builds the `linux/amd64` container from `Dockerfile` + pinned `requirements.txt`; pushes SHA-tagged images to `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:<sha>`. | Never tag app images `:latest`; SHA tags keep deploys and rollbacks unambiguous. Keep an Artifact Registry cleanup policy so old layers do not accumulate. `us-east1` repo, not a CLI default region. |
@@ -89,6 +93,16 @@ published card from a single card URL and makes social crawlers read all three
 public GCS objects through Cloudflare without touching the private back office.
 Cloudflare terminates HTTPS for the apex; GCS itself has no HTTPS front end.
 
+Public-asset edge caching is handled by Cloudflare Cache Rule
+`ograph-published-assets` (order First) for `ograph.blog` paths
+`cards/*.html`, `content/*.pdf`, and `card_art/*`, excluding `_staging/` and
+`_namespace.json`: Eligible for cache, Edge TTL ignores origin cache-control
+and uses 1 day, status codes 404–599 are not cached, and Browser TTL overrides
+origin to 1 minute. GCS objects are written with `private, max-age=0` so
+Google's shared object cache cannot retain deleted objects after
+`CloudflareHttpPurger` invalidates Cloudflare. Cached edge responses show
+`cache-control: private, max-age=60` from the Browser TTL override.
+
 ### Path 2 — Private back office (`https://app.ograph.blog/...`, active Option B)
 
 ```text
@@ -147,18 +161,25 @@ version. The purge token stays on `latest` because its in-process client can
 refresh once on `401`/`403` without a redeploy. Secret values, the public
 `GOOGLE_CLIENT_ID` (`<gis-client-id>`), `CLOUDFLARE_ZONE_ID`
 (`<cloudflare-zone-id>`), and personal allowlist emails/slugs stay placeholders
-in docs. All bindings and secret setup described here are targets that remain
-pending live verification as of commit `8981177`.
+in docs. These bindings were verified live during M7 deployment on 2026-12-25 (secret
+names `ograph-session-secret` `:1`, `ograph-allowlist-json` `:1`, and
+`cloudflare-cache-purge-token` `latest`; no project-level roles).
 
 ## 5. Container, Artifact Registry & Sizing
 
 - **Image build:** single-stage Python `3.13.5-slim-bookworm` container from
   `Dockerfile`, pinned by digest, runtime files root-owned, app runs as
   non-root UID/GID `10001:10001`, `HOME=/tmp`, deps from pinned
-  `requirements.txt`.
+  `requirements.txt`. `cloudbuild.googleapis.com` is disabled on `ograph-blog`;
+  current deployments build locally with `docker build --platform linux/amd64`
+  and `docker push` to Artifact Registry using
+  `gcloud auth configure-docker us-east1-docker.pkg.dev`. Cloud Build is
+  optional future CI infrastructure.
 - **Architecture & tag:** build for `linux/amd64`; tag with the short commit SHA
-  (`8981177` currently) and/or release tag, **never `:latest`**, then push to
+  (current live image `3995105`; rollback image `8981177`), **never `:latest`**,
+  then push to
   `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:<sha>`.
+  Live service revision is `ograph-card-generator-00002-qjx`.
 - **Cloud Run settings:** `--memory=1GiB --cpu=2 --concurrency=4
   --min-instances=0 --max-instances=2 --cpu-boost --timeout=120
   --allow-unauthenticated --ingress=all`, with `--workers 1` inside the
@@ -171,6 +192,10 @@ pending live verification as of commit `8981177`.
   whereas default concurrency 80 risks OOM. Cloud Run's ~32 MiB HTTP/1 request
   limit sits above the 20 MiB PDF cap. A single uvicorn worker avoids
   multiplying those upload buffers across processes.
+- **Published-asset caching:** Cloudflare Cache Rule `ograph-published-assets`
+  owns the 1-day Edge TTL / 1-minute Browser TTL and no-cache TTL for 404–599;
+  GCS objects use `private, max-age=0`; `CloudflareHttpPurger` is the single
+  purge authority. `NAMESPACE_MARKER_CACHE_CONTROL` remains `public, max-age=60`.
 - **Timeout note:** `--timeout=120` is initial; `--timeout=300` is an acceptable
   alternative. Only if app traffic is later orange-cloud proxied (Option A)
   does Cloudflare's ~100 s proxy timeout apply to app requests; a slow upload
@@ -188,6 +213,7 @@ pending live verification as of commit `8981177`.
 | Rotate `SESSION_SECRET` | Add a new version to `ograph-session-secret` (`printf '%s'`, no newline, >=32 CSPRNG chars) and update the numeric pin in Cloud Run from `:1` to `:2`. | All existing sessions are invalidated immediately; users must sign in again. Keep the old version/pin if you need active sessions preserved across code rollback. |
 | Ship a code change | Commit, build/push a new `linux/amd64` SHA tag to `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:<sha>`; update Cloud Run `--image`. | Never use `:latest` app tags. Keep numeric secret pins; verify `/health`, GIS sign-in, headers, and the applicable smoke/carry-over checks. |
 | Roll back a bad revision | Shift traffic: `gcloud run services update-traffic ograph-card-generator --project=ograph-blog --region=us-east1 --to-revisions=<prev-revision>=100`. | Confirm revision/image and secret pins; keep `SESSION_SECRET` unchanged to preserve active sessions (rotating it invalidates them); if rollback needs an older secret version, pin/re-enable that version. |
+| Change public-asset caching (Cloudflare Cache Rule or `TARGET_CACHE_CONTROL`) | Update Cache Rule `ograph-published-assets` and/or `src/ograph/domain/cards.py`; rebuild/redeploy if code changes. | Keep origin metadata `private, max-age=0`; re-run warm-cache delete/purge test (HTML/PDF HIT → immediate 404, no stale Age; art remains 200) and update `docs/contracts/cloudflare.md` + `docs/contracts/gcs.md`. |
 | Move off Option B later | Option A: Cloudflare Worker proxy to `*.run.app`; disable Rocket Loader/Email Obfuscation/Auto Minify/Web Analytics/Zaraz and verify 20 MiB streaming/headers. Option C: Global External HTTPS LB + Serverless NEG. | Update Cloudflare routing/TLS, DNS records, GIS authorized origin if hostname changes, Cloud Run ingress/LB config, and `docs/deploy.md`/`docs/live_checklist.md`; re-verify cookies, caching, and warm-cache purge. |
 
 ## 7. Related Documents
@@ -197,9 +223,9 @@ pending live verification as of commit `8981177`.
   deployment, troubleshooting, and rollback; commands use the explicit
   non-secret identifiers and placeholders.
 - **`docs/live_checklist.md`:** manual post-deploy verification checkboxes and
-  sign-off record; Section 5's destructive disposable account-deletion test is
-  explicitly deferred/unverified because no disposable allowlisted identity is
-  available.
+  sign-off record; Section 5's destructive disposable account-deletion test,
+  the external previewer check, and the 20 MiB/copy watchlist checks are
+  explicitly deferred/unverified for this rollout.
 - **`DECISIONS.md`:** durable architectural decisions and verified infrastructure
   outcomes only; update after live verification (never store secrets or real
   identifiers that belong as placeholders in docs).
