@@ -227,7 +227,7 @@
           }
           try {
             const stagingResult = await window.ographApi.getJson("/api/staging");
-            if (window.ographAuthFailure && window.ographAuthFailure(stagingResult)) {
+            if (window.ographApi.isAuthFailure(stagingResult)) {
               return;
             }
             if (!stagingResult.ok) {
@@ -239,7 +239,7 @@
               return;
             }
             const cardsResult = await window.ographApi.getJson("/api/cards");
-            if (window.ographAuthFailure && window.ographAuthFailure(cardsResult)) {
+            if (window.ographApi.isAuthFailure(cardsResult)) {
               return;
             }
             if (!cardsResult.ok) {
@@ -403,13 +403,7 @@
             formData.append("card_slug", this.cardSlug.trim());
             const csrf = this.$store.ographSession.csrfToken;
             const result = await window.ographApi.postForm("/api/staging", formData, csrf);
-            if (
-              result.status === 401 ||
-              (result.status === 403 &&
-                result.body &&
-                result.body.error &&
-                result.body.error.code === "csrf_failed")
-            ) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -525,31 +519,7 @@
             this.closeDeleteModal();
             return;
           }
-          if (event.key !== "Tab") {
-            return;
-          }
-          const modal = document.getElementById("staging-delete-modal");
-          if (!modal) {
-            return;
-          }
-          const focusable = modal.querySelectorAll("button:not([disabled])");
-          if (!focusable.length) {
-            return;
-          }
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (!modal.contains(document.activeElement)) {
-            event.preventDefault();
-            first.focus();
-            return;
-          }
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
+          window.ographUi.trapFocus(event, "staging-delete-modal", "staging-modal-cancel");
         },
 
         /**
@@ -582,7 +552,7 @@
               },
               csrf
             );
-            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {

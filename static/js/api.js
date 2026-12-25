@@ -1,7 +1,8 @@
 /**
  * @file Same-origin JSON API client with CSRF header support, multipart form
- * upload helper, shared 401/403 auth-failure hook, and standard error-envelope
- * parsing. All requests use credentials: same-origin.
+ * upload helper, shared 401/403 auth-failure handling for protected requests,
+ * and standard error-envelope parsing. All requests use credentials:
+ * same-origin.
  */
 
 (function () {
@@ -10,7 +11,7 @@
   let authFailureHandler = null;
 
   /**
-   * Register a handler for 401 and 403 csrf_failed results from postForm().
+   * Register a handler for 401 and 403 csrf_failed protected API results.
    *
    * The handler's return value is ignored.
    *
@@ -21,18 +22,43 @@
   }
 
   /**
+   * Return whether an API result represents an expired session or CSRF error.
+   *
+   * @param {{ok: boolean, status: number, body: Object}} result - API result.
+   * @returns {boolean} True for 401 or 403 csrf_failed results.
+   */
+  function isAuthFailure(result) {
+    if (!result || typeof result.status !== "number") {
+      return false;
+    }
+    const code = result.body && result.body.error ? result.body.error.code : "";
+    return result.status === 401 || (result.status === 403 && code === "csrf_failed");
+  }
+
+  /**
    * Notify the registered auth-failure handler for 401/CSRF responses.
    *
    * @param {{ok: boolean, status: number, body: Object}} result - API result.
    * @returns {{ok: boolean, status: number, body: Object}} The same result.
    */
   function notifyAuthFailure(result) {
-    const code = result.body && result.body.error ? result.body.error.code : "";
-    const isCsrf = result.status === 403 && code === "csrf_failed";
-    if ((result.status === 401 || isCsrf) && typeof authFailureHandler === "function") {
+    if (isAuthFailure(result) && typeof authFailureHandler === "function") {
       authFailureHandler(result);
     }
     return result;
+  }
+
+  /**
+   * Return whether a request path should skip automatic auth-failure handling.
+   *
+   * Auth endpoints have contextual sign-in/sign-out failure UX and are handled
+   * by the app shell.
+   *
+   * @param {string} path - Request path.
+   * @returns {boolean} True for /api/auth/* paths.
+   */
+  function isAuthEndpoint(path) {
+    return typeof path === "string" && path.indexOf("/api/auth/") === 0;
   }
 
   /**
@@ -68,22 +94,26 @@
   }
 
   /**
-   * Perform a GET request returning parsed JSON.
+   * Perform a GET request returning parsed JSON and auto-handle auth failures.
    *
    * @param {string} path - Request path.
    * @returns {Promise<{ok: boolean, status: number, body: Object}>} Parsed result.
    * @throws {Error} On network failure.
    */
   async function getJson(path) {
-    return fetchJson(path, {
+    const result = await fetchJson(path, {
       method: "GET",
       credentials: "same-origin",
       headers: { Accept: "application/json" },
     });
+    return isAuthEndpoint(path) ? result : notifyAuthFailure(result);
   }
 
   /**
    * Perform a JSON POST request, optionally attaching the CSRF header.
+   *
+   * Protected endpoints auto-notify the shared 401/403 auth-failure handler;
+   * /api/auth/* endpoints return results for context-specific sign-in/out UX.
    *
    * @param {string} path - Request path.
    * @param {Object|null} body - JSON payload or null for an empty body.
@@ -105,7 +135,8 @@
     if (csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;
     }
-    return fetchJson(path, options);
+    const result = await fetchJson(path, options);
+    return isAuthEndpoint(path) ? result : notifyAuthFailure(result);
   }
 
   /**
@@ -141,5 +172,6 @@
     postJson: postJson,
     postForm: postForm,
     setAuthFailureHandler: setAuthFailureHandler,
+    isAuthFailure: isAuthFailure,
   };
 })();

@@ -27,6 +27,69 @@
   const GENERIC_SIGN_IN_ERROR = "Sign-in failed. Please try again.";
   const GENERIC_ACTION_ERROR = "The action could not be completed. Please try again.";
 
+  /**
+   * Shared DOM interaction helpers exposed to view components via window.
+   *
+   * @type {{trapFocus: function(KeyboardEvent, string, string): void, copyTextToClipboard: function(string): Promise<boolean>}}
+   */
+  window.ographUi = {
+    /**
+     * Keep keyboard Tab focus inside an open modal dialog.
+     *
+     * @param {KeyboardEvent} event - Keydown event.
+     * @param {string} modalId - Modal element id.
+     * @param {string} fallbackId - Preferred focus target when focus is outside.
+     */
+    trapFocus: function (event, modalId, fallbackId) {
+      if (!event || event.key !== "Tab") {
+        return;
+      }
+      const modal = document.getElementById(modalId);
+      if (!modal) {
+        return;
+      }
+      const focusable = modal.querySelectorAll(
+        "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]"
+      );
+      if (!focusable.length) {
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!modal.contains(document.activeElement)) {
+        event.preventDefault();
+        const fallback = fallbackId ? document.getElementById(fallbackId) : null;
+        (fallback || first).focus();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    },
+
+    /**
+     * Copy text to the clipboard, resolving false when unavailable/failed.
+     *
+     * @param {string} text - Text to copy.
+     * @returns {Promise<boolean>} True when the clipboard write succeeded.
+     */
+    copyTextToClipboard: async function (text) {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) {
+        return false;
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (error) {
+        return false;
+      }
+    },
+  };
+
   document.addEventListener("alpine:init", function () {
     /**
      * Shared session/route/handoff store exposed through Alpine.store().
@@ -90,9 +153,6 @@
               return self.handleCommonApiFailure(result);
             });
           }
-          window.ographAuthFailure = function (result) {
-            return self.handleCommonApiFailure(result);
-          };
           window.addEventListener("hashchange", function () {
             self.applyRoute(self.validRoute(window.location.hash));
             self.closeDrawer();
@@ -590,6 +650,13 @@
          */
         handleCommonApiFailure: function (result) {
           if (result.status === 401) {
+            if (
+              !this.isAuthenticated &&
+              this.hasAuthAlert &&
+              this.authAlert === SESSION_EXPIRED_MESSAGE
+            ) {
+              return true;
+            }
             this.handleSessionExpired();
             return true;
           }

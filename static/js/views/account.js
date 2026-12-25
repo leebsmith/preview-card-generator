@@ -177,31 +177,11 @@
             this.closeDeleteModal();
             return;
           }
-          if (event.key !== "Tab") {
-            return;
-          }
-          const modal = document.getElementById("account-delete-modal");
-          if (!modal) {
-            return;
-          }
-          const focusable = modal.querySelectorAll("button:not([disabled]), input:not([disabled])");
-          if (!focusable.length) {
-            return;
-          }
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (!modal.contains(document.activeElement)) {
-            event.preventDefault();
-            first.focus();
-            return;
-          }
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
+          window.ographUi.trapFocus(
+            event,
+            "account-delete-modal",
+            "account-delete-cancel"
+          );
         },
 
         /**
@@ -225,7 +205,7 @@
               { namespace_slug: this.deleteSlugInput },
               csrf
             );
-            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -289,7 +269,7 @@
           this.cardsUnavailable = false;
           try {
             const result = await window.ographApi.getJson("/api/art");
-            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -317,7 +297,7 @@
           }
           try {
             const cardsResult = await window.ographApi.getJson("/api/cards");
-            if (window.ographAuthFailure && window.ographAuthFailure(cardsResult)) {
+            if (window.ographApi.isAuthFailure(cardsResult)) {
               return;
             }
             if (!cardsResult.ok) {

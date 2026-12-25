@@ -127,8 +127,8 @@ def _read_bounded_pdf(upload: UploadFile) -> bytes:
     Runs in a worker thread via ``run_in_threadpool`` so synchronous spooled
     file I/O does not block the event loop alongside real GCS latency. Starlette
     parses multipart file parts into a SpooledTemporaryFile (1 MiB memory
-    threshold, then disk); Cloud Run RAM/concurrency sizing for 20 MiB uploads
-    must be revisited in M7.
+    threshold, then disk); M7 Cloud Run sizing is 1 GiB RAM, concurrency 4, and
+    one uvicorn worker for 20 MiB uploads.
 
     Args:
         upload: Multipart uploaded file.

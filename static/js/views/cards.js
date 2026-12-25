@@ -288,13 +288,11 @@
               window.ographApi.getJson("/api/art"),
               window.ographApi.getJson("/api/staging"),
             ]);
-            const cardsAuth =
-              window.ographAuthFailure && window.ographAuthFailure(cardsResult);
-            const artAuth =
-              window.ographAuthFailure && window.ographAuthFailure(artResult);
-            const stagingAuth =
-              window.ographAuthFailure && window.ographAuthFailure(stagingResult);
-            if (cardsAuth || artAuth || stagingAuth) {
+            if (
+              window.ographApi.isAuthFailure(cardsResult) ||
+              window.ographApi.isAuthFailure(artResult) ||
+              window.ographApi.isAuthFailure(stagingResult)
+            ) {
               return;
             }
             if (!cardsResult.ok) {
@@ -596,7 +594,7 @@
               },
               csrf
             );
-            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -730,21 +728,15 @@
           this.copyFallbackVisible = false;
           this.copyFallbackUrl = "";
           this.copyError = "";
-          if (!navigator.clipboard || !navigator.clipboard.writeText) {
-            this.copyFallbackVisible = true;
-            this.copyFallbackUrl = text;
-            this.copyError = COPY_FALLBACK_MESSAGE;
-            return;
-          }
-          try {
-            await navigator.clipboard.writeText(text);
-            this.setStatus(successMessage);
-          } catch (error) {
+          const copied = await window.ographUi.copyTextToClipboard(text);
+          if (!copied) {
             this.copyFallbackVisible = true;
             this.copyFallbackUrl = text;
             this.copyError = COPY_FALLBACK_MESSAGE;
             this.setStatus("");
+            return;
           }
+          this.setStatus(successMessage);
         },
 
         /**
@@ -822,7 +814,7 @@
               payload,
               csrf
             );
-            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -928,7 +920,7 @@
               },
               csrf
             );
-            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -1030,32 +1022,7 @@
             }
             return;
           }
-          if (event.key !== "Tab") {
-            return;
-          }
-          const modal = document.getElementById(modalId);
-          if (!modal) {
-            return;
-          }
-          const focusable = modal.querySelectorAll("button:not([disabled])");
-          if (!focusable.length) {
-            return;
-          }
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (!modal.contains(document.activeElement)) {
-            event.preventDefault();
-            const fallback = document.getElementById(cancelId);
-            (fallback || first).focus();
-            return;
-          }
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
+          window.ographUi.trapFocus(event, modalId, cancelId);
         },
       };
     });

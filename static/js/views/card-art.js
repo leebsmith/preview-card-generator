@@ -235,7 +235,7 @@
           this.clearArtError();
           try {
             const result = await window.ographApi.getJson("/api/art");
-            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -434,13 +434,7 @@
             }
             const csrf = this.$store.ographSession.csrfToken;
             const result = await window.ographApi.postForm("/api/art", formData, csrf);
-            if (
-              result.status === 401 ||
-              (result.status === 403 &&
-                result.body &&
-                result.body.error &&
-                result.body.error.code === "csrf_failed")
-            ) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -545,31 +539,7 @@
             this.closeArtModal();
             return;
           }
-          if (event.key !== "Tab") {
-            return;
-          }
-          const modal = document.getElementById("art-delete-modal");
-          if (!modal) {
-            return;
-          }
-          const focusable = modal.querySelectorAll("button:not([disabled])");
-          if (!focusable.length) {
-            return;
-          }
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (!modal.contains(document.activeElement)) {
-            event.preventDefault();
-            first.focus();
-            return;
-          }
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
+          window.ographUi.trapFocus(event, "art-delete-modal", "art-modal-cancel");
         },
 
         /**
@@ -602,7 +572,7 @@
               },
               csrf
             );
-            if (window.ographAuthFailure && window.ographAuthFailure(result)) {
+            if (window.ographApi.isAuthFailure(result)) {
               return;
             }
             if (!result.ok) {
@@ -653,21 +623,15 @@
           this.artCopyFallbackVisible = false;
           this.artCopyFallbackUrl = "";
           this.artCopyError = "";
-          if (!navigator.clipboard || !navigator.clipboard.writeText) {
-            this.artCopyFallbackVisible = true;
-            this.artCopyFallbackUrl = url;
-            this.artCopyError = ART_COPY_FALLBACK_MESSAGE;
-            return;
-          }
-          try {
-            await navigator.clipboard.writeText(url);
-            this.setArtStatus("Copied image URL.");
-          } catch (error) {
+          const copied = await window.ographUi.copyTextToClipboard(url);
+          if (!copied) {
             this.artCopyFallbackVisible = true;
             this.artCopyFallbackUrl = url;
             this.artCopyError = ART_COPY_FALLBACK_MESSAGE;
             this.setArtStatus("");
+            return;
           }
+          this.setArtStatus("Copied image URL.");
         },
       };
     });
