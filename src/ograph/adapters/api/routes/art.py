@@ -10,7 +10,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from ograph.adapters.api.config import ApiSettings
-from ograph.adapters.api.deps import SessionContext, require_session
+from ograph.adapters.api.deps import (
+    SessionContext,
+    namespace_write_lock,
+    require_session,
+)
 from ograph.adapters.api.errors import ApiError
 from ograph.adapters.api.schemas import (
     ArtDeletedSummary,
@@ -21,6 +25,7 @@ from ograph.adapters.api.schemas import (
     ArtUploadResponse,
 )
 from ograph.adapters.gcs import (
+    NamespaceLockHandle,
     ObjectInfo,
     ObjectStorage,
     PurgeFn,
@@ -181,12 +186,14 @@ def list_art(
 async def upload_art(
     request: Request,
     session: Annotated[SessionContext, Depends(require_session)],
+    _lock: Annotated[NamespaceLockHandle, Depends(namespace_write_lock)],
 ) -> ArtUploadResponse:
     """Upload one immutable raster art file using multipart form data.
 
     Args:
         request: Incoming multipart HTTP request.
         session: Validated authenticated session context.
+        _lock: Acquired per-namespace mutation lock.
 
     Returns:
         Created art item.
@@ -297,6 +304,7 @@ def delete_art(
     request: Request,
     payload: ArtDeleteRequest,
     session: Annotated[SessionContext, Depends(require_session)],
+    _lock: Annotated[NamespaceLockHandle, Depends(namespace_write_lock)],
 ) -> ArtDeleteResponse:
     """Delete an unreferenced owned art file with generation guards.
 
@@ -304,6 +312,7 @@ def delete_art(
         request: Incoming HTTP request carrying app state.
         payload: Delete request filename and optional expected generation.
         session: Validated authenticated session context.
+        _lock: Acquired per-namespace mutation lock.
 
     Returns:
         Deleted summary and non-fatal warnings.

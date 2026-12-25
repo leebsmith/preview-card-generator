@@ -36,3 +36,16 @@ def test_marker_key_and_exact_payload() -> None:
 def test_invalid_or_unsupported_markers_are_rejected(data: bytes) -> None:
     with pytest.raises(NamespaceMarkerError):
         validate_namespace_marker(data)
+
+
+def test_namespace_lock_key_uses_reserved_root_and_validates_user() -> None:
+    from ograph.domain.cards import CardValidationError
+    from ograph.domain.namespace import namespace_lock_key
+
+    assert namespace_lock_key("alice") == "_locks/alice.lock"
+    try:
+        namespace_lock_key("Bad_User")
+    except CardValidationError:
+        pass
+    else:
+        raise AssertionError("invalid namespace accepted")

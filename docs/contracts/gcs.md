@@ -124,6 +124,17 @@ Error mapping and sanitization:
   `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` attributes. Partial storage
   failures keep the session and marker so retry finishes cleanup.
 
+## Namespace mutation lock
+
+- Mutating namespace routes acquire a short-lived lease at reserved root key
+  `_locks/<user>.lock` using create-only/generation-preconditioned writes.
+- `_locks/` is outside `<user>/`, ignored by card/art/staging/catalog listings,
+  and untouched by account teardown's `<user>/` prefix.
+- Live lock contention maps to HTTP `409 namespace_busy`; expired leases
+  (TTL 180s, longer than the Cloud Run 120s timeout) may be taken over; release
+  is a best-effort generation-matched delete. `_namespace.json` remains the
+  marker deleted last by account teardown.
+
 ## Stateless session note
 
 Sessions are fixed-TTL signed cookies, so other devices' cookies remain valid

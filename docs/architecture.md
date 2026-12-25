@@ -200,6 +200,10 @@ names `ograph-session-secret` `:1`, `ograph-allowlist-json` `:1`, and
   whereas default concurrency 80 risks OOM. Cloud Run's ~32 MiB HTTP/1 request
   limit sits above the 20 MiB PDF cap. A single uvicorn worker avoids
   multiplying those upload buffers across processes.
+- **Namespace mutation lock:** mutating routes serialize per namespace through a
+  180-second lease at reserved root `_locks/<user>.lock` (generation-preconditioned
+  writes; `409 namespace_busy` on live contention). `_locks/` is outside
+  `<user>/`, ignored by listings/catalog, and never deleted by account teardown.
 - **Published-asset caching:** Cloudflare Cache Rule `ograph-published-assets`
   owns the 1-day Edge TTL / 1-minute Browser TTL and no-cache TTL for 404–599;
   GCS objects use `private, max-age=0`; `CloudflareHttpPurger` is the single

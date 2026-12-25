@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from ograph.adapters.api.security import clear_session_cookie
 from ograph.adapters.gcs import (
     CleanupExecutionError,
+    NamespaceLockBusyError,
     PublishConflictError,
     PublishExecutionError,
     StorageError,
@@ -139,6 +140,27 @@ def register_exception_handlers(app: FastAPI) -> None:
         del request
         status_code = 413 if exc.code == "pdf_too_large" else 400
         return error_response(status_code, exc.code, exc.message)
+
+    @app.exception_handler(NamespaceLockBusyError)
+    def handle_namespace_lock_busy(
+        request: Request,
+        exc: NamespaceLockBusyError,
+    ) -> JSONResponse:
+        """Translate namespace mutation lock contention into HTTP 409.
+
+        Args:
+            request: Incoming request.
+            exc: Namespace lock busy error.
+
+        Returns:
+            HTTP 409 JSON error envelope with code ``namespace_busy``.
+        """
+        del request, exc
+        return error_response(
+            409,
+            "namespace_busy",
+            "Another namespace operation is in progress. Please retry.",
+        )
 
     @app.exception_handler(AccountDeletionError)
     def handle_account_deletion_error(

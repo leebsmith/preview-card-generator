@@ -8,7 +8,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 
 from ograph.adapters.api.config import ApiSettings
-from ograph.adapters.api.deps import SessionContext, require_session
+from ograph.adapters.api.deps import (
+    SessionContext,
+    namespace_write_lock,
+    require_session,
+)
 from ograph.adapters.api.errors import ApiError
 from ograph.adapters.api.schemas import (
     CardListItem,
@@ -25,6 +29,7 @@ from ograph.adapters.api.schemas import (
     DeletedCardSummary,
 )
 from ograph.adapters.gcs import (
+    NamespaceLockHandle,
     ObjectStorage,
     PurgeFn,
     StorageError,
@@ -131,6 +136,7 @@ def delete_card(
     request: Request,
     payload: DeleteCardRequest,
     session: Annotated[SessionContext, Depends(require_session)],
+    _lock: Annotated[NamespaceLockHandle, Depends(namespace_write_lock)],
 ) -> DeleteCardResponse:
     """Delete a card and paired PDF atomically with optional PDF guards.
 
@@ -138,6 +144,7 @@ def delete_card(
         request: Incoming HTTP request.
         payload: Card slug and PDF absence/generation guard.
         session: Validated authenticated session context.
+        _lock: Acquired per-namespace mutation lock.
 
     Returns:
         Deleted card summary and non-fatal warnings.
@@ -188,6 +195,7 @@ def cleanup_dangling_pdf(
     request: Request,
     payload: DanglingPdfCleanupRequest,
     session: Annotated[SessionContext, Depends(require_session)],
+    _lock: Annotated[NamespaceLockHandle, Depends(namespace_write_lock)],
 ) -> DanglingPdfCleanupResponse:
     """Clean up one dangling content PDF without touching HTML or art.
 
@@ -195,6 +203,7 @@ def cleanup_dangling_pdf(
         request: Incoming HTTP request.
         payload: Dangling slug and required generation.
         session: Validated authenticated session context.
+        _lock: Acquired per-namespace mutation lock.
 
     Returns:
         Deleted dangling summary and non-fatal warnings.
@@ -245,6 +254,7 @@ def create_card(
     request: Request,
     payload: CreateCardRequest,
     session: Annotated[SessionContext, Depends(require_session)],
+    _lock: Annotated[NamespaceLockHandle, Depends(namespace_write_lock)],
 ) -> CreateCardResponse:
     """Validate inputs, plan atomic publish, and execute storage effects.
 
@@ -255,6 +265,7 @@ def create_card(
         request: Incoming HTTP request carrying app state.
         payload: Validated JSON request fields.
         session: Validated authenticated session context.
+        _lock: Acquired per-namespace mutation lock.
 
     Returns:
         Created card URLs and any non-fatal warnings.

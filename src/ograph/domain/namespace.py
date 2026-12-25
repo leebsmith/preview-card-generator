@@ -16,6 +16,7 @@ NAMESPACE_MARKER_SCHEMA = 1
 NAMESPACE_MARKER_BODY = '{"schema": 1}'
 NAMESPACE_MARKER_CONTENT_TYPE = "application/json"
 NAMESPACE_MARKER_CACHE_CONTROL = "public, max-age=60"
+NAMESPACE_LOCK_PREFIX = "_locks"
 
 
 class NamespaceMarkerError(ValueError):
@@ -32,6 +33,18 @@ def namespace_marker_key(user: str) -> str:
         Bucket key ``<user>/_namespace.json``.
     """
     return f"{validate_user(user)}/{NAMESPACE_MARKER_FILENAME}"
+
+
+def namespace_lock_key(user: str) -> str:
+    """Return the bucket key for a namespace's mutation lock object.
+
+    Args:
+        user: Validated namespace slug.
+
+    Returns:
+        Reserved lock key ``_locks/<user>.lock``.
+    """
+    return f"{NAMESPACE_LOCK_PREFIX}/{validate_user(user)}.lock"
 
 
 def namespace_marker_payload() -> bytes:

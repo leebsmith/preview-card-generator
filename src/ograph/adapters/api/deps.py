@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 
 from ograph.adapters.api.config import ApiSettings
 from ograph.adapters.api.errors import ApiError
 from ograph.adapters.api.security import SESSION_COOKIE_NAME, load_session_token
-from ograph.adapters.gcs import StorageError
+from ograph.adapters.gcs import (
+    NamespaceLockHandle,
+    StorageError,
+    acquire_namespace_lock,
+    release_namespace_lock,
+)
 from ograph.domain.identity import resolve_namespace
 from ograph.domain.namespace import namespace_marker_key
 
@@ -132,3 +139,27 @@ def require_session(request: Request) -> SessionContext:
                     clear_session_cookie=True,
                 )
     return context
+
+
+def namespace_write_lock(
+    request: Request,
+    session: Annotated[SessionContext, Depends(require_session)],
+) -> Iterator[NamespaceLockHandle]:
+    """FastAPI dependency acquiring the per-namespace mutation lock.
+
+    Args:
+        request: Incoming HTTP request carrying app storage state.
+        session: Validated authenticated session context.
+
+    Yields:
+        Acquired namespace lock handle.
+
+    Raises:
+        NamespaceLockBusyError: If another mutation currently holds the lock.
+    """
+    storage = request.app.state.storage
+    handle = acquire_namespace_lock(storage, session.namespace_slug)
+    try:
+        yield handle
+    finally:
+        release_namespace_lock(storage, handle)

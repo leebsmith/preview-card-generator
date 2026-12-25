@@ -7,7 +7,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response
 
 from ograph.adapters.api.config import ApiSettings
-from ograph.adapters.api.deps import SessionContext, require_session
+from ograph.adapters.api.deps import (
+    SessionContext,
+    namespace_write_lock,
+    require_session,
+)
 from ograph.adapters.api.errors import ApiError
 from ograph.adapters.api.schemas import (
     AccountDeleteRequest,
@@ -16,6 +20,7 @@ from ograph.adapters.api.schemas import (
 )
 from ograph.adapters.api.security import clear_session_cookie
 from ograph.adapters.gcs import (
+    NamespaceLockHandle,
     ObjectStorage,
     PurgeFn,
     StorageError,
@@ -42,6 +47,7 @@ def delete_account(
     response: Response,
     payload: AccountDeleteRequest,
     session: Annotated[SessionContext, Depends(require_session)],
+    _lock: Annotated[NamespaceLockHandle, Depends(namespace_write_lock)],
 ) -> AccountDeleteResponse:
     """Delete all owned namespace objects, clearing the session on success.
 
@@ -57,6 +63,7 @@ def delete_account(
         response: Response used to clear the session cookie on success.
         payload: Typed namespace confirmation body.
         session: Validated authenticated session context.
+        _lock: Acquired per-namespace mutation lock.
 
     Returns:
         Deleted summary and non-fatal warnings.

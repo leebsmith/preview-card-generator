@@ -10,7 +10,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from ograph.adapters.api.config import ApiSettings
-from ograph.adapters.api.deps import SessionContext, require_session
+from ograph.adapters.api.deps import (
+    SessionContext,
+    namespace_write_lock,
+    require_session,
+)
 from ograph.adapters.api.errors import ApiError
 from ograph.adapters.api.schemas import (
     StagedPdfDeletedSummary,
@@ -21,6 +25,7 @@ from ograph.adapters.api.schemas import (
     StagingListResponse,
 )
 from ograph.adapters.gcs import (
+    NamespaceLockHandle,
     ObjectStorage,
     PurgeFn,
     StorageError,
@@ -154,12 +159,14 @@ def _read_bounded_pdf(upload: UploadFile) -> bytes:
 async def upload_staging(
     request: Request,
     session: Annotated[SessionContext, Depends(require_session)],
+    _lock: Annotated[NamespaceLockHandle, Depends(namespace_write_lock)],
 ) -> StagedPdfUploadResponse:
     """Upload one immutable staged PDF keyed by strict ``card_slug``.
 
     Args:
         request: Incoming multipart request.
         session: Validated authenticated session context.
+        _lock: Acquired per-namespace mutation lock.
 
     Returns:
         Newly staged PDF item.
@@ -264,6 +271,7 @@ def delete_staging(
     request: Request,
     payload: StagingDeleteRequest,
     session: Annotated[SessionContext, Depends(require_session)],
+    _lock: Annotated[NamespaceLockHandle, Depends(namespace_write_lock)],
 ) -> StagingDeleteResponse:
     """Delete a staged PDF with a required expected-generation precondition.
 
@@ -271,6 +279,7 @@ def delete_staging(
         request: Incoming HTTP request carrying purge callback.
         payload: Staged card slug and expected generation.
         session: Validated authenticated session context.
+        _lock: Acquired per-namespace mutation lock.
 
     Returns:
         Deleted staged summary and non-fatal warnings.

@@ -13,6 +13,14 @@ from ograph.adapters.gcs.execution import (
     execute_cleanup_plan,
     execute_publish_plan,
 )
+from ograph.adapters.gcs.locking import (
+    NAMESPACE_LOCK_TTL_SECONDS,
+    NamespaceLockBusyError,
+    NamespaceLockHandle,
+    acquire_namespace_lock,
+    namespace_lock,
+    release_namespace_lock,
+)
 from ograph.adapters.gcs.memory import (
     AddObjectHook,
     FailureRule,
@@ -40,6 +48,9 @@ __all__ = [
     "FailureTiming",
     "GoogleCloudStorage",
     "InMemoryObjectStorage",
+    "NamespaceLockBusyError",
+    "NamespaceLockHandle",
+    "NAMESPACE_LOCK_TTL_SECONDS",
     "InjectedStorageFailure",
     "ObjectHook",
     "ObjectInfo",
@@ -53,7 +64,10 @@ __all__ = [
     "StorageError",
     "StorageNotFound",
     "StoragePreconditionFailed",
+    "acquire_namespace_lock",
     "execute_account_deletion_plan",
+    "namespace_lock",
+    "release_namespace_lock",
     "execute_cleanup_plan",
     "execute_publish_plan",
 ]
