@@ -100,11 +100,24 @@ class _FakeBlob:
             raise self.bucket.delete_error
         self.bucket._delete(self.name, if_generation_match=if_generation_match)
 
-    def patch(self, *, timeout: float | None = None) -> None:
-        self.bucket.patch_calls.append({"key": self.name, "timeout": timeout})
+    def patch(
+        self,
+        *,
+        if_generation_match: int | None = None,
+        timeout: float | None = None,
+    ) -> None:
+        self.bucket.patch_calls.append(
+            {
+                "key": self.name,
+                "if_generation_match": if_generation_match,
+                "timeout": timeout,
+            }
+        )
         stored = self.bucket.blobs.get(self.name)
         if stored is None:
             raise google_exceptions.NotFound("missing")
+        if if_generation_match is not None and stored.generation != if_generation_match:
+            raise google_exceptions.PreconditionFailed("generation mismatch")
         stored.content_type = self.content_type
         stored.cache_control = self.cache_control
 
@@ -358,6 +371,7 @@ def test_copy_forwards_preconditions_and_preserves_metadata() -> None:
         "timeout": 3.0,
     }
     assert bucket.patch_calls and bucket.patch_calls[-1]["timeout"] == 3.0
+    assert bucket.patch_calls[-1]["if_generation_match"] == copied.generation
     stored = bucket.blobs["alice/content/a.pdf"]
     assert stored._data == b"pdf"
     assert stored.content_type == "application/pdf"

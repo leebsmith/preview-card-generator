@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from ograph.adapters.api.config import ApiSettings
@@ -198,6 +199,19 @@ async def upload_art(
     user = session.namespace_slug
     settings: ApiSettings = request.app.state.settings
     storage: ObjectStorage = request.app.state.storage
+    raw_length = request.headers.get("content-length")
+    if raw_length:
+        try:
+            content_length = int(raw_length)
+        except ValueError:
+            content_length = 0
+        overhead = 1024 * 1024
+        if content_length > MAX_RASTER_BYTES + overhead:
+            raise ApiError(
+                413,
+                "art_too_large",
+                f"image exceeds the {MAX_RASTER_BYTES} byte upload limit",
+            )
     try:
         form = await request.form(max_files=1, max_fields=2)
     except Exception as exc:
@@ -223,7 +237,10 @@ async def upload_art(
                 target_filename = raw_filename.replace("\\", "/").split("/")[-1]
             target_filename = validate_art_filename(target_filename)
             object_key = art_key(user, target_filename)
-            existing = storage.head(object_key)
+            try:
+                existing = await run_in_threadpool(storage.head, object_key)
+            except StorageError as exc:
+                raise ApiError(500, "storage_failure", str(exc)) from exc
             if existing is not None:
                 raise ApiError(
                     409,
@@ -244,7 +261,8 @@ async def upload_art(
                     raise ApiError(413, "art_too_large", exc.message) from exc
                 raise
             try:
-                info = storage.write(
+                info = await run_in_threadpool(
+                    storage.write,
                     object_key,
                     data,
                     content_type=raster.content_type,
@@ -257,6 +275,8 @@ async def upload_art(
                     "art_exists",
                     DUPLICATE_ART_MESSAGE.format(filename=target_filename),
                 ) from exc
+            except StorageError as exc:
+                raise ApiError(500, "storage_failure", str(exc)) from exc
             item = _art_item(
                 settings,
                 user,

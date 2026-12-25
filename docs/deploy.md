@@ -328,6 +328,10 @@ gcloud run deploy ograph-card-generator \
   `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest` unchanged;
   `CloudflareHttpPurger` performs a single bounded refresh on `401`/`403` for
   zero-redeploy purge-token rotation.
+- Cloud Run deployments fail closed when `K_SERVICE` is set unless
+  `STORAGE_BACKEND=gcs` and `PURGE_BACKEND=cloudflare` are configured; the
+  `ALLOW_OFFLINE_BACKENDS=true` override is only for an intentional offline
+  Cloud Run run.
 - `--allow-unauthenticated --ingress=all` is required because Cloud Run is the
   public app origin; application auth remains GIS + signed session cookie.
 - `--timeout=120` is the initial setting; `--timeout=300` is an acceptable

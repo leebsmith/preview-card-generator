@@ -14,6 +14,7 @@ from ograph.adapters.gcs.protocol import (
 )
 
 DEFAULT_GCS_TIMEOUT_SECONDS = 10.0
+DEFAULT_GCS_TRANSFER_TIMEOUT_SECONDS = 60.0
 
 
 class GoogleCloudStorage:
@@ -28,16 +29,26 @@ class GoogleCloudStorage:
         self,
         bucket: Any,
         *,
-        timeout_seconds: float = DEFAULT_GCS_TIMEOUT_SECONDS,
+        timeout_seconds: float | None = None,
+        metadata_timeout_seconds: float = DEFAULT_GCS_TIMEOUT_SECONDS,
+        transfer_timeout_seconds: float = DEFAULT_GCS_TRANSFER_TIMEOUT_SECONDS,
     ) -> None:
         """Initialize around a bucket-like SDK object.
 
         Args:
             bucket: ``google.cloud.storage.Bucket`` or an offline test double.
-            timeout_seconds: Explicit per-operation request timeout.
+            timeout_seconds: Optional single timeout overriding both metadata
+                and transfer operations (preserved for callers/tests).
+            metadata_timeout_seconds: Timeout for head/list/delete/copy metadata.
+            transfer_timeout_seconds: Timeout for object payload transfers.
         """
         self._bucket = bucket
-        self._timeout = timeout_seconds
+        if timeout_seconds is not None:
+            self._metadata_timeout = timeout_seconds
+            self._transfer_timeout = timeout_seconds
+        else:
+            self._metadata_timeout = metadata_timeout_seconds
+            self._transfer_timeout = transfer_timeout_seconds
 
     @classmethod
     def from_settings(
@@ -45,14 +56,18 @@ class GoogleCloudStorage:
         project_id: str,
         bucket_name: str,
         *,
-        timeout_seconds: float = DEFAULT_GCS_TIMEOUT_SECONDS,
+        timeout_seconds: float | None = None,
+        metadata_timeout_seconds: float = DEFAULT_GCS_TIMEOUT_SECONDS,
+        transfer_timeout_seconds: float = DEFAULT_GCS_TRANSFER_TIMEOUT_SECONDS,
     ) -> GoogleCloudStorage:
         """Construct using Application Default Credentials.
 
         Args:
             project_id: Google Cloud project ID.
             bucket_name: Scoped bucket name (``ograph.blog`` in production).
-            timeout_seconds: Explicit per-operation request timeout.
+            timeout_seconds: Optional single timeout overriding both operations.
+            metadata_timeout_seconds: Timeout for metadata operations.
+            transfer_timeout_seconds: Timeout for object payload transfers.
 
         Returns:
             Configured ``GoogleCloudStorage`` instance.
@@ -60,7 +75,12 @@ class GoogleCloudStorage:
         from google.cloud import storage
 
         client = storage.Client(project=project_id)
-        return cls(client.bucket(bucket_name), timeout_seconds=timeout_seconds)
+        return cls(
+            client.bucket(bucket_name),
+            timeout_seconds=timeout_seconds,
+            metadata_timeout_seconds=metadata_timeout_seconds,
+            transfer_timeout_seconds=transfer_timeout_seconds,
+        )
 
     @staticmethod
     def _info(blob: Any) -> ObjectInfo:
@@ -122,7 +142,7 @@ class GoogleCloudStorage:
             StorageError: For sanitized backend failures.
         """
         try:
-            blob = self._bucket.get_blob(key, timeout=self._timeout)
+            blob = self._bucket.get_blob(key, timeout=self._metadata_timeout)
         except google_exceptions.NotFound:
             return None
         except Exception as exc:
@@ -146,12 +166,12 @@ class GoogleCloudStorage:
             StorageError: For sanitized backend failures.
         """
         try:
-            blob = self._bucket.get_blob(key, timeout=self._timeout)
+            blob = self._bucket.get_blob(key, timeout=self._metadata_timeout)
             if blob is None:
                 raise StorageNotFound(f"object not found: {key}")
             data = blob.download_as_bytes(
                 if_generation_match=blob.generation,
-                timeout=self._timeout,
+                timeout=self._transfer_timeout,
             )
             return bytes(data), self._info(blob)
         except StorageNotFound:
@@ -193,7 +213,7 @@ class GoogleCloudStorage:
                 data,
                 content_type=content_type,
                 if_generation_match=if_generation_match,
-                timeout=self._timeout,
+                timeout=self._transfer_timeout,
             )
             info = self._info(blob)
             return ObjectInfo(
@@ -240,7 +260,7 @@ class GoogleCloudStorage:
             StorageError: For sanitized backend failures.
         """
         try:
-            source_blob = self._bucket.get_blob(source_key, timeout=self._timeout)
+            source_blob = self._bucket.get_blob(source_key, timeout=self._metadata_timeout)
             if source_blob is None:
                 raise StorageNotFound(f"object not found: {source_key}")
             source_info = self._info(source_blob)
@@ -255,7 +275,7 @@ class GoogleCloudStorage:
                 new_name=destination_key,
                 if_source_generation_match=if_source_generation_match,
                 if_generation_match=if_generation_match,
-                timeout=self._timeout,
+                timeout=self._transfer_timeout,
             )
             copied_info = self._info(copied_blob)
             if (
@@ -264,7 +284,10 @@ class GoogleCloudStorage:
             ):
                 copied_blob.content_type = content_type
                 copied_blob.cache_control = cache_control
-                copied_blob.patch(timeout=self._timeout)
+                copied_blob.patch(
+                    if_generation_match=copied_info.generation,
+                    timeout=self._metadata_timeout,
+                )
                 copied_info = self._info(copied_blob)
             return ObjectInfo(
                 key=destination_key,
@@ -293,7 +316,7 @@ class GoogleCloudStorage:
         """
         try:
             blob = self._bucket.blob(key)
-            blob.delete(if_generation_match=if_generation_match, timeout=self._timeout)
+            blob.delete(if_generation_match=if_generation_match, timeout=self._metadata_timeout)
         except Exception as exc:
             self._raise_mapped("delete", exc)
 
@@ -310,7 +333,7 @@ class GoogleCloudStorage:
             StorageError: For sanitized backend failures.
         """
         try:
-            blobs = self._bucket.list_blobs(prefix=prefix, timeout=self._timeout)
+            blobs = self._bucket.list_blobs(prefix=prefix, timeout=self._metadata_timeout)
             infos = [
                 self._info(blob)
                 for blob in blobs

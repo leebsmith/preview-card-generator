@@ -202,6 +202,16 @@ class ApiSettings:
             raise ConfigError(f"ALLOWLIST_JSON is invalid: {exc}") from exc
         storage_backend = source.get("STORAGE_BACKEND", "memory").strip().lower()
         purge_backend = source.get("PURGE_BACKEND", "none").strip().lower()
+        allow_offline = _parse_bool(
+            source.get("ALLOW_OFFLINE_BACKENDS", "false"),
+            name="ALLOW_OFFLINE_BACKENDS",
+        )
+        if source.get("K_SERVICE", "").strip() and not allow_offline:
+            if storage_backend != "gcs" or purge_backend != "cloudflare":
+                raise ConfigError(
+                    "Cloud Run requires STORAGE_BACKEND=gcs and PURGE_BACKEND=cloudflare "
+                    "(set ALLOW_OFFLINE_BACKENDS=true only for explicit offline runs)"
+                )
         return cls(
             base_url=base_url,
             app_origin=app_origin,

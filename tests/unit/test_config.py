@@ -82,3 +82,34 @@ def test_real_backend_config_fails_closed_when_required_values_missing(
     env.update(overrides)
     with pytest.raises(ConfigError):
         ApiSettings.from_env(env)
+
+
+def test_cloud_run_fails_closed_without_real_backends() -> None:
+    env = dict(BASE_ENV)
+    env["K_SERVICE"] = "ograph-card-generator"
+    with pytest.raises(ConfigError):
+        ApiSettings.from_env(env)
+
+    env.update({"STORAGE_BACKEND": "memory", "PURGE_BACKEND": "cloudflare"})
+    with pytest.raises(ConfigError):
+        ApiSettings.from_env(env)
+
+    env.update(
+        {
+            "STORAGE_BACKEND": "gcs",
+            "PURGE_BACKEND": "cloudflare",
+            "GCP_PROJECT_ID": "proj",
+            "GCS_BUCKET": "ograph.blog",
+            "CLOUDFLARE_ZONE_ID": "zone",
+            "CLOUDFLARE_PURGE_TOKEN_SECRET": "cf-token",
+        }
+    )
+    settings = ApiSettings.from_env(env)
+    assert settings.storage_backend == "gcs"
+    assert settings.purge_backend == "cloudflare"
+
+    override = dict(BASE_ENV)
+    override.update({"K_SERVICE": "ograph-card-generator", "ALLOW_OFFLINE_BACKENDS": "true"})
+    offline = ApiSettings.from_env(override)
+    assert offline.storage_backend == "memory"
+    assert offline.purge_backend == "none"

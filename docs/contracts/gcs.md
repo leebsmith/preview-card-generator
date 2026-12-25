@@ -62,14 +62,15 @@ real adapter protocol, failure mapping, and account-teardown invariants.
 ## Protocol mapping
 
 `GoogleCloudStorage` implements `ObjectStorage` with explicit request timeouts
-(default 10 seconds):
+(default 10 seconds for metadata operations and 60 seconds for payload
+transfers; `timeout_seconds` can override both):
 
 | Operation | SDK call | Contract |
 | --- | --- | --- |
 | `head(key)` | `bucket.get_blob(key, timeout=...)` | Returns `ObjectInfo` or `None`; `404` maps to `None`. |
 | `read(key)` | `get_blob` + `blob.download_as_bytes(if_generation_match=blob.generation, timeout=...)` | Returns exact bytes and metadata; generation-guarded so a changed object maps to `StoragePreconditionFailed`; absent maps to `StorageNotFound`. |
 | `write(...)` | `bucket.blob(key)` + `upload_from_string(..., content_type=..., if_generation_match=..., timeout=...)` | Sets exact `Content-Type` and `Cache-Control` metadata and forwards create-only/generation preconditions. |
-| `copy(...)` | `bucket.copy_blob(..., new_name=..., if_source_generation_match=..., if_generation_match=..., timeout=...)` | Forwards both source and destination generation preconditions and verifies destination metadata matches the requested `Content-Type`/`Cache-Control` (patching if the SDK copy metadata differs). |
+| `copy(...)` | `bucket.copy_blob(..., new_name=..., if_source_generation_match=..., if_generation_match=..., timeout=...)` | Forwards both source and destination generation preconditions and verifies destination metadata matches the requested `Content-Type`/`Cache-Control` (patching with `if_generation_match` if the SDK copy metadata differs). |
 | `delete(key, if_generation_match=...)` | `blob.delete(if_generation_match=..., timeout=...)` | Deletes only when the generation matches. |
 | `list(prefix)` | `bucket.list_blobs(prefix=..., timeout=...)` | Consumes every page, keeps only keys starting with the exact supplied prefix, and returns sorted metadata. |
 

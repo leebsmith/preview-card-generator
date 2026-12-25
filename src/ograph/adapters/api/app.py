@@ -178,6 +178,7 @@ def create_app(
 
     app.state.settings = resolved_settings
     app.state.storage = resolved_storage
+    app.state.catalog_cache = catalog.CatalogCache()
     app.state.purge = resolved_purge
     app.state.verifier = (
         verifier

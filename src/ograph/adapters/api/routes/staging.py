@@ -171,6 +171,19 @@ async def upload_staging(
     user = session.namespace_slug
     settings: ApiSettings = request.app.state.settings
     storage: ObjectStorage = request.app.state.storage
+    raw_length = request.headers.get("content-length")
+    if raw_length:
+        try:
+            content_length = int(raw_length)
+        except ValueError:
+            content_length = 0
+        overhead = 1024 * 1024
+        if content_length > MAX_PDF_BYTES + overhead:
+            raise ApiError(
+                413,
+                "pdf_too_large",
+                f"PDF exceeds the {MAX_PDF_BYTES} byte upload limit",
+            )
     try:
         form = await request.form(max_files=1, max_fields=2)
     except Exception as exc:

@@ -83,3 +83,44 @@ def test_public_catalog_storage_failure_returns_error_envelope() -> None:
     response = client.get("/api/public/cards")
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "storage_failure"
+
+
+def test_public_catalog_cache_hit_expiry_and_failure_not_cached(monkeypatch) -> None:
+    class CountingStorage(InMemoryObjectStorage):
+        def __init__(self) -> None:
+            super().__init__()
+            self.list_calls = 0
+            self.fail = False
+
+        def list(self, prefix: str):
+            if prefix == "":
+                self.list_calls += 1
+                if self.fail:
+                    raise StorageError("list denied")
+            return super().list(prefix)
+
+    storage = CountingStorage()
+    _seed(storage, "alice/cards/live.html")
+    _seed(storage, "alice/content/live.pdf")
+    app = _app(storage)
+    client = TestClient(app)
+
+    first = client.get("/api/public/cards")
+    second = client.get("/api/public/cards")
+    assert first.status_code == second.status_code == 200
+    assert storage.list_calls == 1
+
+    app.state.catalog_cache = app.state.catalog_cache.__class__(ttl_seconds=0)
+    third = client.get("/api/public/cards")
+    assert third.status_code == 200
+    assert storage.list_calls == 2
+
+    app.state.catalog_cache = app.state.catalog_cache.__class__(ttl_seconds=60)
+    storage.fail = True
+    failed = client.get("/api/public/cards")
+    assert failed.status_code == 500
+    assert failed.json()["error"]["code"] == "storage_failure"
+    storage.fail = False
+    recovered = client.get("/api/public/cards")
+    assert recovered.status_code == 200
+    assert storage.list_calls == 4
