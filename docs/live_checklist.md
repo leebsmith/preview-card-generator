@@ -6,19 +6,22 @@ put real emails, tokens, or session secrets in this file. Never modify existing
 live cards or personal namespaces.
 
 > **Verification status (2026-12-25):** live deployment completed and verified
-> on Cloud Run revision `ograph-card-generator-00002-qjx` (image `3995105`).
+> on Cloud Run revision `ograph-card-generator-00003-cgf` (image `91d1317`).
 > Option B mapping/TLS (56m 11s provisioning), GIS sign-in, Cloudflare Cache
-> Rule `ograph-published-assets`, warm-cache HTML/PDF purge proof, and
-> disposable cleanup passed. **Deferred/unverified for this rollout:** Section 5
-> destructive account-deletion/stale-session check (no disposable allowlisted
-> Google identity available), external previewer zero `FAIL`/`WARN` check, 20 MiB
-> upload/GCS timeout watchlist, GCS `copy()` metadata-mismatch watchlist, and
-> optional 4-concurrent upload sizing check.
+> Rule `ograph-published-assets`, warm-cache HTML/PDF purge proof, public
+> complete-card catalog endpoint, and disposable cleanup passed. Previous
+> rolling images `3995105` and `8981177` remain in Artifact Registry. Post-
+> `91d1317` hardening commits in `main` are pending redeploy. **Deferred/
+> unverified for this rollout:** Section 5 destructive account-deletion/stale-
+> session check (no disposable allowlisted Google identity available), external
+> previewer zero `FAIL`/`WARN` check, 20 MiB upload/GCS timeout watchlist, GCS
+> `copy()` metadata-mismatch watchlist, and optional 4-concurrent upload sizing
+> check.
 
 ## Deployment record
 
-- [x] Service: `ograph-card-generator` — project `ograph-blog`, region `us-east1`; revision `ograph-card-generator-00002-qjx` (100% traffic)
-- [x] Image tag is short commit SHA / release tag, **not** `:latest`: `3995105` (previous rollback image `8981177` retained)
+- [x] Service: `ograph-card-generator` — project `ograph-blog`, region `us-east1`; revision `ograph-card-generator-00003-cgf` (100% traffic)
+- [x] Image tag is short commit SHA / release tag, **not** `:latest`: `91d1317` (previous rollback images `3995105` and `8981177` retained)
 - [x] App origin: `https://app.ograph.blog`; public origin: `https://ograph.blog`
 - [x] Cloudflare routing: **Option B** — Cloud Run domain mapping + DNS-only CNAME to `ghs.googlehosted.com` (CNAME flattening off)
 - [x] Verification date: `2026-12-25`; operator: repository owner
@@ -57,6 +60,7 @@ Use an allowlisted namespace with a disposable slug (`m7-purge-check`, disposabl
 
 - [x] Uploaded disposable art and staged disposable PDF.
 - [x] Published disposable smoke card through the UI.
+- [x] `GET https://app.ograph.blog/api/public/cards` unauthenticated → sorted namespaces with complete (`Live`) cards only; legacy incomplete card excluded.
 - [ ] **Deferred/unverified for this rollout:** Run foreign previewer manually (`make -C ~/Development/preview-card-previewer run`) and inspect `http://127.0.0.1:8080/api/inspect?card=<namespace>/cards/<smoke-slug>&refresh=1` (or UI `/?card=...`) → zero `FAIL`, zero `WARN`.
 - [x] Unauthenticated public checks:
   - [x] `https://ograph.blog/<namespace>/cards/m7-purge-check.html` → `200 text/html`, second warm request `CF-Cache-Status: HIT`
@@ -93,7 +97,7 @@ Flag as follow-up patch triggers; do not edit `src/` during this manual run. **N
 - [x] Recorded results and deferred items below.
 
 ```text
-Deployment image/tag: 3995105 (revision ograph-card-generator-00002-qjx; rollback image 8981177 retained)
+Deployment image/tag: 91d1317 (revision ograph-card-generator-00003-cgf; rollback images 3995105 and 8981177 retained)
 Verified by: repository owner
 Unverified / deferred items:
   - Section 5 disposable account deletion + stale-session checks (no disposable allowlisted identity)

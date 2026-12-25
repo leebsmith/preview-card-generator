@@ -4,19 +4,22 @@ Plain-English map of the systems that run `ograph.blog` (public card/art/PDF
 storefront) and `app.ograph.blog` (private management back office).
 
 **Live deployment status (verified 2026-12-25):** the service is live on
-Cloud Run at revision `ograph-card-generator-00002-qjx` (100% traffic) with
-image `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:3995105`.
-The initial image `...:8981177` (`ograph-card-generator-00001-mx2`) remains in
-Artifact Registry for rollback. Option B app mapping (`app.ograph.blog`),
-Google-managed TLS (certificate provisioned in 56m 11s), the Cloudflare
-DNS-only CNAME, GIS production origin/sign-in, the public-asset Cache Rule
-`ograph-published-assets`, and warm-cache delete/purge verification are
-complete. **Deferred/unverified for this rollout:** Section 5 destructive
-account-deletion/stale-session live check (no disposable allowlisted Google
-identity available), manual external previewer zero `FAIL`/`WARN` check,
-20 MiB upload/GCS timeout watchlist, GCS `copy()` metadata-mismatch watchlist,
-and optional 4-concurrent upload sizing check. See `docs/live_checklist.md`
-and `DECISIONS.md` M7 outcomes.
+Cloud Run at revision `ograph-card-generator-00003-cgf` (100% traffic) with
+image `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:91d1317`.
+Previous images `...:3995105` (`ograph-card-generator-00002-qjx`) and
+`...:8981177` (`ograph-card-generator-00001-mx2`) remain in Artifact Registry
+for rollback. Option B app mapping (`app.ograph.blog`), Google-managed TLS
+(certificate provisioned in 56m 11s), the Cloudflare DNS-only CNAME, GIS
+production origin/sign-in, the public-asset Cache Rule `ograph-published-assets`,
+warm-cache delete/purge verification, and the public complete-card catalog
+endpoint are complete. Post-`91d1317` hardening commits in `main` (catalog
+cache, fail-closed runtime backend config, namespace mutation lock, and
+standard-library logging) are pending redeploy. **Deferred/unverified for this
+rollout:** Section 5 destructive account-deletion/stale-session live check (no
+disposable allowlisted Google identity available), manual external previewer
+zero `FAIL`/`WARN` check, 20 MiB upload/GCS timeout watchlist, GCS `copy()`
+metadata-mismatch watchlist, and optional 4-concurrent upload sizing check. See
+`docs/live_checklist.md` and `DECISIONS.md` M7 outcomes.
 
 ## 1. At a Glance (What Lives Where)
 
@@ -134,11 +137,13 @@ exposed there.
 
 The app also exposes an unauthenticated read-only public catalog at
 `GET https://app.ograph.blog/api/public/cards`, used by the external previewer
-to discover namespaces and complete cards. It derives results live from the
-bucket listing (no manifest/pointer object), returning only valid strict
+to discover namespaces and complete cards. It derives results from the bucket
+listing (no manifest/pointer object), returning only valid strict
 namespace/card slugs with paired HTML + PDF (`Live`), excluding incomplete
 cards, dangling PDFs, `_staging/`, `_namespace.json`, markers, nested keys,
 card art, and legacy non-conforming stems; no emails/allowlist data are exposed.
+Post-`91d1317` hardening adds a 30-second in-process catalog cache for this
+endpoint (pending redeploy).
 
 **Option B ("Preview") constraints:** Cloud Run domain mapping is a Preview
 feature with **no formal SLA**, potential extra latency, older TLS 1.0/1.1 not
@@ -184,10 +189,10 @@ names `ograph-session-secret` `:1`, `ograph-allowlist-json` `:1`, and
   `gcloud auth configure-docker us-east1-docker.pkg.dev`. Cloud Build is
   optional future CI infrastructure.
 - **Architecture & tag:** build for `linux/amd64`; tag with the short commit SHA
-  (current live image `3995105`; rollback image `8981177`), **never `:latest`**,
-  then push to
+  (current live image `91d1317`; rollback images `3995105` and `8981177`),
+  **never `:latest`**, then push to
   `us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:<sha>`.
-  Live service revision is `ograph-card-generator-00002-qjx`.
+  Live service revision is `ograph-card-generator-00003-cgf`.
 - **Cloud Run settings:** `--memory=1GiB --cpu=2 --concurrency=4
   --min-instances=0 --max-instances=2 --cpu-boost --timeout=120
   --allow-unauthenticated --ingress=all`, with `--workers 1` inside the
