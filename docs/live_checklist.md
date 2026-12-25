@@ -5,38 +5,47 @@ Checklist for the manual Cloud Run + Cloudflare verification described in
 put real project IDs, zone IDs, emails, tokens, or session secrets in this file.
 Never modify existing live cards or personal namespaces.
 
+> **Live status as of commit `8981177`:** all live deployment steps — enabling
+> GCP APIs, Secret Manager/IAM setup, image build/push, Cloud Run deploy, Option
+> B domain mapping, Cloudflare DNS-only CNAME, GIS origin update, and this
+> checklist — are **pending live verification**. Section 5's destructive
+> account-deletion/stale-session check is deferred/unverified for this rollout
+> because no disposable allowlisted Google identity is available.
+
 ## Deployment record
 
-- [ ] Service: `ograph-card-generator` — project `<project>`, region `<region>`
-- [ ] Image tag is short commit SHA / release tag, **not** `:latest`: `<image-tag>`
+- [ ] Service: `ograph-card-generator` — project `ograph-blog`, region `us-east1`
+- [ ] Image tag is short commit SHA / release tag, **not** `:latest`: `<sha>`
 - [ ] App origin: `https://app.ograph.blog`; public origin: `https://ograph.blog`
-- [ ] Cloudflare routing option used: [ ] A Worker proxy  [ ] B DNS-only mapping  [ ] C LB
+- [ ] Cloudflare routing: **Option B** — Cloud Run domain mapping + DNS-only CNAME to `ghs.googlehosted.com` (CNAME flattening off)
 - [ ] Verification date/operator: `<date>` / `<operator>`
 
 ## 1. Cloud Run service configuration
 
-- [ ] `gcloud run services describe ograph-card-generator --project=<project> --region=<region> --format=yaml` shows:
-  - [ ] Runtime service account `ograph-app@<project>.iam.gserviceaccount.com`
-  - [ ] Secret mounts `SESSION_SECRET` and `ALLOWLIST_JSON`, pinned to numeric versions (for example `:1`)
-  - [ ] Required env vars present (including `APP_ORIGIN=https://app.ograph.blog`, `PUBLIC_BASE_URL=https://ograph.blog`, `STORAGE_BACKEND=gcs`, `PURGE_BACKEND=cloudflare`, `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest`, `SESSION_COOKIE_SECURE=true`)
+- [ ] `gcloud run services describe ograph-card-generator --project=ograph-blog --region=us-east1 --format=yaml` shows:
+  - [ ] Runtime service account `ograph-app@ograph-blog.iam.gserviceaccount.com`
+  - [ ] Secret mounts `SESSION_SECRET` (`ograph-session-secret:1`) and `ALLOWLIST_JSON` (`ograph-allowlist-json:1`), pinned to numeric versions
+  - [ ] Required env vars present: `PUBLIC_BASE_URL=https://ograph.blog`, `APP_ORIGIN=https://app.ograph.blog`, `GOOGLE_CLIENT_ID=<gis-client-id>`, `STORAGE_BACKEND=gcs`, `PURGE_BACKEND=cloudflare`, `GCP_PROJECT_ID=ograph-blog`, `GCS_BUCKET=ograph.blog`, `CLOUDFLARE_ZONE_ID=<cloudflare-zone-id>`, `CLOUDFLARE_PURGE_TOKEN_SECRET=cloudflare-cache-purge-token`, `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest`, `SESSION_TTL_SECONDS=28800`, `SESSION_COOKIE_SECURE=true`
   - [ ] `--memory=1GiB`, `--cpu=2`, `--concurrency=4`, `--min-instances=0`, `--max-instances=2`, `--cpu-boost`, `--timeout=120`
   - [ ] `--allow-unauthenticated --ingress=all`
   - [ ] Image uses the expected short-SHA/release tag, not `:latest`
-- [ ] `gcloud projects get-iam-policy <project>` confirms no project-level Storage roles are granted to `ograph-app@<project>.iam.gserviceaccount.com`.
+- [ ] `gcloud beta run domain-mappings describe --project=ograph-blog --region=us-east1 --domain=app.ograph.blog` shows the mapping and DNS target `ghs.googlehosted.com`.
+- [ ] Cloudflare `app` record is DNS-only (grey cloud) CNAME to `ghs.googlehosted.com` with CNAME flattening off; `ograph.blog` apex remains Cloudflare-proxied GCS.
+- [ ] `gcloud projects get-iam-policy ograph-blog` confirms no project-level Storage roles are granted to `ograph-app@ograph-blog.iam.gserviceaccount.com`.
 - [ ] `gcloud storage buckets get-iam-policy gs://ograph.blog` confirms bucket-scoped `roles/storage.objectUser` only.
-- [ ] `gcloud secrets get-iam-policy <session-secret> --project=<project>` (and the same for `<allowlist-secret>` and `cloudflare-cache-purge-token`) confirms secret-scoped `roles/secretmanager.secretAccessor`.
-- [ ] `https://app.ograph.blog` added to GIS Web Client Authorized JavaScript Origins (no Client Secret).
+- [ ] `gcloud secrets get-iam-policy ograph-session-secret --project=ograph-blog` (and the same for `ograph-allowlist-json` and `cloudflare-cache-purge-token`) confirms secret-scoped `roles/secretmanager.secretAccessor`.
+- [ ] `https://app.ograph.blog` added to GIS Web Client Authorized JavaScript Origins alongside existing local dev origin `http://localhost:8000` (no Client Secret).
 - [ ] No trailing newline in `SESSION_SECRET` or `ALLOWLIST_JSON` secret values (created/updated with `printf '%s'`).
-- [ ] Cloudflare for `app.ograph.blog` has Rocket Loader, Email Address Obfuscation, Auto Minify, Web Analytics, and Zaraz disabled (the CSP enforces `script-src 'self' https://accounts.google.com/gsi/client`, blocking injected scripts); Bot Fight Mode/cache rules do not challenge or cache `/api/*` or HTML mutations.
+- [ ] Only if orange-cloud proxied (Option A; not DNS-only Option B): Cloudflare for `app.ograph.blog` has Rocket Loader, Email Address Obfuscation, Auto Minify, Web Analytics, and Zaraz disabled (the CSP enforces `script-src 'self' https://accounts.google.com/gsi/client`, blocking injected scripts); Bot Fight Mode/cache rules do not challenge or cache `/api/*` or HTML mutations.
 
 ## 2. Health, headers, and proxy behavior
 
 - [ ] `GET https://app.ograph.blog/health` → `200 {"status":"ok"}`
-- [ ] `GET https://app.ograph.blog/` → `200` and strict CSP/COOP headers; no Cloudflare-injected inline script/CSP errors in browser console.
-- [ ] `GET https://app.ograph.blog/api/config` → only `google_client_id`; headers show `Cache-Control: no-store` and `CF-Cache-Status: DYNAMIC` or `BYPASS` (no upstream caching).
+- [ ] `GET https://app.ograph.blog/` → `200` and strict CSP/COOP headers; no CSP errors in browser console (if future Option A orange-cloud, confirm no Cloudflare-injected inline scripts).
+- [ ] `GET https://app.ograph.blog/api/config` → only `google_client_id`; headers show `Cache-Control: no-store`. Option B DNS-only expects no Cloudflare cache header; if future Option A orange-cloud, expect `CF-Cache-Status: DYNAMIC` or `BYPASS`.
 - [ ] Browser GIS sign-in from `https://app.ograph.blog` succeeds for an allowlisted identity; non-allowlisted identity is denied.
 - [ ] Inspect `Set-Cookie` on sign-in: `Secure`, `HttpOnly`, and **no `Domain=.ograph.blog`** (host-only cookie).
-- [ ] If using Worker Option A: verify 20 MiB multipart `POST /api/staging` streams cleanly and `Origin`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, and `Content-Type` (including multipart boundary) arrive unchanged.
+- [ ] Future Option A only (not active Option B): if using Worker proxy, verify 20 MiB multipart `POST /api/staging` streams cleanly and `Origin`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, and `Content-Type` (including multipart boundary) arrive unchanged.
 - [ ] Direct `*.run.app` exposure is understood: `/health`/static are reachable there; GIS + `APP_ORIGIN` block browser sign-in there.
 
 ## 3. Disposable smoke card, previewer, and warm-cache purge
@@ -66,9 +75,9 @@ Flag as follow-up patch triggers; do not edit `src/` during this manual run.
 - [ ] Optional 4-concurrent 20 MiB upload sizing check: confirm memory stays comfortably within `1GiB` and no OOM/503 occurs; clean up staged PDFs.
 - [ ] Exercise `copy()` in `src/ograph/adapters/gcs/client.py` against real GCS when destination metadata differs; note that `copied_blob.patch()` runs without a precondition and flag any issue.
 
-## 5. Conditional disposable account deletion and stale session
+## 5. Deferred/unverified disposable account deletion and stale session
 
-Run only if a disposable allowlisted Google identity and namespace exist; otherwise mark deferred/unverified. Never delete a personal namespace.
+**Deferred/unverified for this rollout:** no disposable allowlisted Google identity is available, so do not run this section; record it as unverified/deferred. Never delete a personal namespace. If a disposable identity becomes available later, run only then:
 
 - [ ] Delete account in tab 1.
 - [ ] Attempt an unsafe mutation in tab 2 → `401` with cleared cookie.

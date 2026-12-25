@@ -1,9 +1,21 @@
 # Deployment Runbook — Cloud Run + Cloudflare
 
-Placeholder-only runbook for building, deploying, and manually verifying the
-ograph.blog card manager on Google Cloud Run. Never put real project IDs, zone
-IDs, tokens, emails, or session secrets in committed files. Replace every
-`<placeholder>` locally when running commands; do not commit filled-in copies.
+Runbook for building, deploying, and manually verifying the ograph.blog card
+manager on Google Cloud Run. Use the documented non-secret infrastructure
+identifiers (`ograph-blog`, `us-east1`, Artifact Registry repo `ograph`, runtime
+service account `ograph-app@ograph-blog.iam.gserviceaccount.com`, and secret
+names `ograph-session-secret`, `ograph-allowlist-json`, and
+`cloudflare-cache-purge-token`). Keep all secret values, `GOOGLE_CLIENT_ID`
+(`<gis-client-id>`), `CLOUDFLARE_ZONE_ID` (`<cloudflare-zone-id>`), and personal
+allowlist emails/slugs strictly as placeholders; never commit real values.
+
+> **Live status as of commit `8981177`:** all live deployment steps below —
+> enabling GCP APIs, creating/granting Secret Manager secrets, building/pushing
+> the image, deploying Cloud Run, creating the Option B domain mapping, setting
+> the Cloudflare DNS-only CNAME, updating GIS OAuth origins, and completing
+> `docs/live_checklist.md` — are **pending live verification**. The destructive
+> account-deletion live check is deferred/unverified because no disposable
+> allowlisted Google identity is available.
 
 ## 1. Topology and Cloudflare routing
 
@@ -16,69 +28,64 @@ IDs, tokens, emails, or session secrets in committed files. Replace every
   manually under Authorized JavaScript Origins alongside the existing local dev
   origin (`http://localhost:8000`). No Client Secret is used.
 
-### Cloudflare routing options (no external load balancer)
+### Active deployment path: Option B — Cloud Run domain mapping + Cloudflare DNS-only
 
-**Option A (recommended for Cloudflare orange-cloud proxy without LB cost):
-Cloudflare Worker proxy to the Cloud Run `*.run.app` URL.**
+The active target is Cloud Run domain mapping in `us-east1` with a Cloudflare
+DNS-only CNAME. Keep apex `ograph.blog` on GCS + Cloudflare proxied; only
+`app.ograph.blog` points to Cloud Run. Cloudflare steps out of the app's
+HTTP/TLS path: the browser connects to Google Front End (GFE), which holds the
+Google-managed TLS certificate for the domain mapping and forwards encrypted
+internal transport/headers to Cloud Run.
 
-1. Deploy Cloud Run and note its URL, `https://<run-app-url>`.
-2. Add a Cloudflare Worker route for `app.ograph.blog/*` with a minimal proxy
-   that streams the request to the Cloud Run origin:
-
-```js
-const ORIGIN = "https://<run-app-url>";
-
-export default {
-  async fetch(request) {
-    const incoming = new URL(request.url);
-    const target = new URL(incoming.pathname + incoming.search, ORIGIN);
-    return fetch(new Request(target, request));
-  },
-};
-```
-
-3. Verify with a real sign-in and a 20 MiB multipart `POST /api/staging` upload
-   that the Worker streams the body without buffering failures and that
-   `Origin`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, `Content-Type` (including
-   the multipart boundary), and response headers pass through verbatim. Test
-   staging upload/delete, create card, and sign-out from the browser.
-4. Cloudflare Workers have a request-body limit (100 MB on standard plans), well
-   above the app's 20 MiB PDF cap; confirm no Worker CPU/buffering error occurs
-   during the concurrent upload check.
-
-**Option B (simplest, no Cloudflare proxy for the app host): Cloud Run domain
-mapping + Cloudflare DNS-only.**
-
-- Requires a domain-mapping-supported region such as `us-central1` or
-  `us-east1`.
-- Run:
+Create and inspect the mapping:
 
 ```bash
 gcloud beta run domain-mappings create \
-  --project=<project> --region=<region> \
+  --project=ograph-blog --region=us-east1 \
   --service=ograph-card-generator --domain=app.ograph.blog
+
+gcloud beta run domain-mappings describe \
+  --project=ograph-blog --region=us-east1 --domain=app.ograph.blog
 ```
 
-- Create the DNS records Cloud Run reports in Cloudflare with proxy set to
-  **DNS only (grey cloud)**. The app host is then served directly by Cloud Run
-  with Google-managed TLS, while `ograph.blog` content remains Cloudflare-fronted.
+In Cloudflare DNS for `ograph.blog`, create the DNS-only (grey cloud) CNAME
+record for `app` to `ghs.googlehosted.com` (or the exact target reported by
+`describe`), with **CNAME flattening off** and proxy **off**. Do not enable
+orange-cloud proxying for this host under Option B.
 
-**Option C (paid, if direct `run.app` bypass must be closed): Global HTTPS Load
-Balancer + serverless NEG.**
+**Option B ("Preview") constraints:** Cloud Run domain mapping has no formal
+SLA, may add latency, does not disable older TLS 1.0/1.1 server-side, and
+initial Google-managed certificate provisioning can take roughly 15 minutes up
+to 24 hours. It is an intentional v1 tradeoff with a clean exit ramp to Option A
+or Option C below.
 
-- Put Cloud Run behind a serverless network endpoint group and global external
-  HTTPS load balancer, then proxy `app.ograph.blog` through Cloudflare to the
-  load balancer. This is the standard way to restrict direct `run.app` access
-  but adds load-balancer cost and configuration; document it separately if
-  adopted.
+### Future alternatives (not the active Option B path)
 
-### Required Cloudflare proxy feature disables (`app.ograph.blog` orange-cloud)
+**Option A — Cloudflare Worker proxy (future alternative, orange-cloud):**
+proxy `app.ograph.blog/*` to the Cloud Run `*.run.app` URL with a Worker.
+Verify 20 MiB multipart uploads stream cleanly and that `Origin`, `Cookie`,
+`Set-Cookie`, `X-CSRF-Token`, and `Content-Type` (including multipart boundary)
+pass through unchanged. Workers have a 100 MB request-body limit on standard
+plans, above the 20 MiB PDF cap. Cloudflare orange-cloud feature disables below
+apply only to this option. Rewriting `Host` to `*.run.app` with Cloudflare
+Origin Rules generally requires an Enterprise plan and typically fails on
+Free/Pro plans.
 
-Disable these explicitly for `app.ograph.blog`:
+**Option C — Global HTTPS Load Balancer + serverless NEG (future paid
+alternative):** put Cloud Run behind a serverless network endpoint group and
+global external HTTPS load balancer, then proxy `app.ograph.blog` through
+Cloudflare. This is the standard way to close direct `*.run.app` bypass and
+adds load-balancer cost/configuration.
 
-- **Rocket Loader**, **Email Address Obfuscation**, **Auto Minify**
-  (JS/HTML/CSS), **Cloudflare Web Analytics**, and **Zaraz**. These inject
-  scripts or minify HTML that break the app's strict `@alpinejs/csp` CSP
+### If orange-cloud proxied (Option A only): Cloudflare feature disables
+
+These features are **not required** for DNS-only Option B because Cloudflare is
+not in the app's HTTP/TLS path. Use them only if moving to orange-cloud Option
+A:
+
+- Disable **Rocket Loader**, **Email Address Obfuscation**, **Auto Minify**
+  (JS/HTML/CSS), **Cloudflare Web Analytics**, and **Zaraz**. They inject
+  scripts or minify HTML, which violates the strict `@alpinejs/csp` CSP
   (`script-src 'self' https://accounts.google.com/gsi/client`, blocking injected
   scripts and disallowing `'unsafe-inline'`).
 - Confirm **Bot Fight Mode** and any **caching rules** do not challenge or cache
@@ -90,9 +97,6 @@ Disable these explicitly for `app.ograph.blog`:
 - Asset-transforming options (Mirage/Polish) should remain off for the app host.
 - Use Full (strict) TLS where Cloudflare connects to a custom origin; the Worker
   target is the HTTPS `*.run.app` URL.
-- Rewriting the `Host` header to `*.run.app` with Cloudflare Origin Rules
-  generally requires an Enterprise plan and typically fails on Free/Pro plans;
-  use the Worker or DNS-only mapping instead.
 
 ### Direct `run.app` exposure and proxy-header trust
 
@@ -175,22 +179,23 @@ exits cleanly through uvicorn's `SIGTERM` graceful shutdown.
 
 ## 4. Artifact Registry and build/push (no `:latest` tags)
 
-Recommended region: `us-central1` or `us-east1` (the GCS bucket remains
-multi-region `US`); service name: `ograph-card-generator`.
+Active target: project `ograph-blog`, region `us-east1`, service
+`ograph-card-generator`, Artifact Registry repository `ograph` (the GCS bucket
+remains multi-region `US`).
 
 Prerequisites (manual, outside this repo): enable `run.googleapis.com`,
-`artifactregistry.googleapis.com`, and `cloudbuild.googleapis.com`; create an
+`artifactregistry.googleapis.com`, and `cloudbuild.googleapis.com`; create the
 Artifact Registry Docker repository if needed; ensure your deploying identity
 can build/push and deploy.
 
 ```bash
-gcloud artifacts repositories create <artifact-repo> \
-  --project=<project> --location=<region> --repository-format=docker
+gcloud artifacts repositories create ograph \
+  --project=ograph-blog --location=us-east1 --repository-format=docker
 # Skip creation if the repository already exists.
 
 SHA="$(git --no-pager rev-parse --short HEAD)"
-IMAGE="<region>-docker.pkg.dev/<project>/<artifact-repo>/ograph-card-generator:${SHA}"
-gcloud builds submit --project=<project> --tag="${IMAGE}" .
+IMAGE="us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:${SHA}"
+gcloud builds submit --project=ograph-blog --tag="${IMAGE}" .
 ```
 
 - **Never use `:latest` for application image tags.** Always tag by short commit
@@ -203,16 +208,18 @@ gcloud builds submit --project=<project> --tag="${IMAGE}" .
 ## 5. Least-privilege IAM and Secret Manager hygiene
 
 Reuse the existing M0 runtime service account
-`ograph-app@<project>.iam.gserviceaccount.com` with only:
+`ograph-app@ograph-blog.iam.gserviceaccount.com` with only:
 
 - Bucket-scoped `roles/storage.objectUser` on `gs://ograph.blog` (no
   project-level Storage roles).
 - Secret-scoped `roles/secretmanager.secretAccessor` on
-  `cloudflare-cache-purge-token` and any new production secrets below.
+  `ograph-session-secret`, `ograph-allowlist-json`, and
+  `cloudflare-cache-purge-token`.
 
 Store **both** `SESSION_SECRET` (CSPRNG, >=32 chars) and `ALLOWLIST_JSON` in
-Secret Manager. Keep `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest`; this pairs
-with M6's single bounded refresh on `401`/`403` for zero-redeploy rotation.
+Secret Manager as `ograph-session-secret` and `ograph-allowlist-json`. Keep
+`CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest`; this pairs with M6's single
+bounded refresh on `401`/`403` for zero-redeploy token rotation.
 
 **Trailing-newline warning:** create/add `SESSION_SECRET` and `ALLOWLIST_JSON`
 using `printf '%s'` (not `echo`). Cloud Run `--set-secrets` injects raw secret
@@ -221,15 +228,16 @@ bytes into env vars without stripping a trailing `\n` (unlike
 
 ```bash
 # SESSION_SECRET: no trailing newline; do not echo or commit the value.
-printf '%s' "$(openssl rand -base64 48 | tr -d '\n')" | gcloud secrets create <session-secret> \
-  --project=<project> --replication-policy=automatic --data-file=-
+printf '%s' "$(openssl rand -base64 48 | tr -d '\n')" | gcloud secrets create ograph-session-secret \
+  --project=ograph-blog --replication-policy=automatic --data-file=-
 
 # ALLOWLIST_JSON: keep the local source outside the repo and remove it after upload.
-printf '%s' "$(cat <allowlist-json-file>)" | gcloud secrets create <allowlist-secret> \
-  --project=<project> --replication-policy=automatic --data-file=-
+printf '%s' "$(cat <allowlist-json-file>)" | gcloud secrets create ograph-allowlist-json \
+  --project=ograph-blog --replication-policy=automatic --data-file=-
 
 # Future rotations use the same printf '%s' pattern with:
-#   gcloud secrets versions add <secret> --project=<project> --data-file=-
+#   gcloud secrets versions add ograph-session-secret --project=ograph-blog --data-file=-
+#   gcloud secrets versions add ograph-allowlist-json --project=ograph-blog --data-file=-
 ```
 
 **IAM binding order:** grant secret-scoped access on newly created secrets
@@ -237,10 +245,10 @@ printf '%s' "$(cat <allowlist-json-file>)" | gcloud secrets create <allowlist-se
 access at deploy time):
 
 ```bash
-for secret in <session-secret> <allowlist-secret>; do
+for secret in ograph-session-secret ograph-allowlist-json; do
   gcloud secrets add-iam-policy-binding "$secret" \
-    --project=<project> \
-    --member=serviceAccount:ograph-app@<project>.iam.gserviceaccount.com \
+    --project=ograph-blog \
+    --member=serviceAccount:ograph-app@ograph-blog.iam.gserviceaccount.com \
     --role=roles/secretmanager.secretAccessor
 done
 ```
@@ -254,33 +262,36 @@ Recommended initial sizing:
 
 ```bash
 gcloud run deploy ograph-card-generator \
-  --project=<project> \
-  --region=<region> \
+  --project=ograph-blog \
+  --region=us-east1 \
   --platform=managed \
   --execution-environment=gen2 \
-  --image="<region>-docker.pkg.dev/<project>/<artifact-repo>/ograph-card-generator:${SHA}" \
-  --service-account=ograph-app@<project>.iam.gserviceaccount.com \
+  --image="us-east1-docker.pkg.dev/ograph-blog/ograph/ograph-card-generator:${SHA}" \
+  --service-account=ograph-app@ograph-blog.iam.gserviceaccount.com \
   --allow-unauthenticated \
   --ingress=all \
   --memory=1GiB --cpu=2 --concurrency=4 \
   --min-instances=0 --max-instances=2 \
   --cpu-boost --timeout=120 \
-  --set-env-vars=PUBLIC_BASE_URL=https://ograph.blog,APP_ORIGIN=https://app.ograph.blog,GOOGLE_CLIENT_ID=<gis-client-id>,STORAGE_BACKEND=gcs,PURGE_BACKEND=cloudflare,GCP_PROJECT_ID=<project>,GCS_BUCKET=ograph.blog,CLOUDFLARE_ZONE_ID=<zone>,CLOUDFLARE_PURGE_TOKEN_SECRET=cloudflare-cache-purge-token,CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest,SESSION_TTL_SECONDS=28800,SESSION_COOKIE_SECURE=true \
-  --set-secrets=SESSION_SECRET=<session-secret>:1,ALLOWLIST_JSON=<allowlist-secret>:1
+  --set-env-vars=PUBLIC_BASE_URL=https://ograph.blog,APP_ORIGIN=https://app.ograph.blog,GOOGLE_CLIENT_ID=<gis-client-id>,STORAGE_BACKEND=gcs,PURGE_BACKEND=cloudflare,GCP_PROJECT_ID=ograph-blog,GCS_BUCKET=ograph.blog,CLOUDFLARE_ZONE_ID=<cloudflare-zone-id>,CLOUDFLARE_PURGE_TOKEN_SECRET=cloudflare-cache-purge-token,CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest,SESSION_TTL_SECONDS=28800,SESSION_COOKIE_SECURE=true \
+  --set-secrets=SESSION_SECRET=ograph-session-secret:1,ALLOWLIST_JSON=ograph-allowlist-json:1
 ```
 
-- Mounted secret versions for `SESSION_SECRET` and `ALLOWLIST_JSON` should be
-  numeric pins (for example `:1`), not `:latest`. Cloud Run resolves `:latest`
-  when starting instances, so numeric pins avoid split-brain instances during
-  secret rotation and keep code rollbacks paired with the matching secret
-  version. Keep `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest` unchanged;
+- Mounted secret versions for `SESSION_SECRET` (`ograph-session-secret`) and
+  `ALLOWLIST_JSON` (`ograph-allowlist-json`) should be numeric pins (`:1`, not
+  `:latest`). Cloud Run resolves `:latest` when starting instances, so numeric
+  pins avoid split-brain instances during secret rotation and keep code
+  rollbacks paired with the matching secret version. Keep
+  `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest` unchanged;
   `CloudflareHttpPurger` performs a single bounded refresh on `401`/`403` for
   zero-redeploy purge-token rotation.
 - `--allow-unauthenticated --ingress=all` is required because Cloud Run is the
   public app origin; application auth remains GIS + signed session cookie.
 - `--timeout=120` is the initial setting; `--timeout=300` is an acceptable
-  alternative. Note Cloudflare's ~100 s proxy timeout can return `524` to the
-  browser while Cloud Run continues writing in the background.
+  alternative. If app traffic is later orange-cloud proxied (Option A),
+  Cloudflare's ~100 s proxy timeout can return `524` to the browser while Cloud
+  Run continues writing in the background. Under DNS-only Option B there is no
+  Cloudflare proxy timeout on the app host.
 - Default request-based CPU throttling is safe because `staging.py`, purge, and
   delete work runs synchronously inside the request lifecycle.
 - Peak RAM rationale: ~120–180 MiB baseline (Python 3.13 + FastAPI + GCS/Secret
@@ -297,12 +308,16 @@ gcloud run deploy ograph-card-generator \
 - Required env vars: `PUBLIC_BASE_URL=https://ograph.blog`,
   `APP_ORIGIN=https://app.ograph.blog`, `GOOGLE_CLIENT_ID=<gis-client-id>`,
   `STORAGE_BACKEND=gcs`, `PURGE_BACKEND=cloudflare`,
-  `GCP_PROJECT_ID=<project>`, `GCS_BUCKET=ograph.blog`,
-  `CLOUDFLARE_ZONE_ID=<zone>`,
+  `GCP_PROJECT_ID=ograph-blog`, `GCS_BUCKET=ograph.blog`,
+  `CLOUDFLARE_ZONE_ID=<cloudflare-zone-id>`,
   `CLOUDFLARE_PURGE_TOKEN_SECRET=cloudflare-cache-purge-token`,
   `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest`,
   `SESSION_TTL_SECONDS=28800`, `SESSION_COOKIE_SECURE=true`.
-- Required secret mounts: `SESSION_SECRET` and `ALLOWLIST_JSON`.
+- Required secret mounts: `SESSION_SECRET` (`ograph-session-secret:1`) and
+  `ALLOWLIST_JSON` (`ograph-allowlist-json:1`).
+- After deploy, create/inspect the Option B domain mapping and Cloudflare
+  DNS-only CNAME as described in §1; keep the `ograph.blog` apex on GCS +
+  Cloudflare.
 
 ## 7. Live verification and M6 carry-over watchlist
 
@@ -313,11 +328,15 @@ services.
 
 ```bash
 gcloud run services describe ograph-card-generator \
-  --project=<project> --region=<region> --format=yaml
+  --project=ograph-blog --region=us-east1 --format=yaml
+gcloud beta run domain-mappings describe \
+  --project=ograph-blog --region=us-east1 --domain=app.ograph.blog
 ```
 
 Confirm runtime service account, secret/env mounts, memory/CPU/concurrency,
-timeout, CPU boost, ingress, and SHORT-SHA image tag (never `:latest`).
+timeout, CPU boost, ingress, domain mapping, DNS-only CNAME to
+`ghs.googlehosted.com` with CNAME flattening off, and SHORT-SHA image tag
+(never `:latest`).
 
 2. **Health and GIS sign-in:**
    - `curl -fsS https://app.ograph.blog/health` → `200 {"status":"ok"}`.
@@ -330,8 +349,10 @@ timeout, CPU boost, ingress, and SHORT-SHA image tag (never `:latest`).
    - Check API caching headers, for example
      `curl -sS -D - -o /dev/null https://app.ograph.blog/api/config` or
      `curl -sSI https://app.ograph.blog/api/config` (GET routes return 405 to
-     HEAD, but headers are still present): confirm `Cache-Control: no-store` and
-     `CF-Cache-Status: DYNAMIC` or `BYPASS` (no upstream caching).
+     HEAD, but headers are still present): confirm `Cache-Control: no-store`.
+     Under DNS-only Option B, Cloudflare is not in the app HTTP path, so no
+     `CF-Cache-Status`/Cloudflare cache header is expected; if later orange-cloud
+     Option A is used, expect `CF-Cache-Status: DYNAMIC` or `BYPASS`.
 
 4. **M6 carry-over live checks (flag as follow-up patch triggers; do not edit `src/` now):**
    - Test uploading and republishing a full 20 MiB synthetic `%PDF-` payload
@@ -358,17 +379,18 @@ timeout, CPU boost, ingress, and SHORT-SHA image tag (never `:latest`).
    - Run `make -C ~/Development/preview-card-previewer run` (never modify/import
      the previewer).
    - Inspect
-     `http://127.0.0.1:8080/api/inspect?card=<user>/cards/<card>&refresh=1`
+     `http://127.0.0.1:8080/api/inspect?card=<namespace>/cards/<smoke-slug>&refresh=1`
      and confirm zero `FAIL` and zero `WARN`.
 
-7. **Conditional disposable account-deletion and stale-session check:**
-   - Only run if a disposable allowlisted Google identity/namespace exists;
-     otherwise record as unverified/deferred — never delete a personal
-     namespace.
-   - Delete in tab 1, then attempt an unsafe mutation in tab 2: expect `401`
-     with a cleared cookie. `POST /api/auth/signout` still returns `204`.
-   - Confirm `gcloud storage ls gs://ograph.blog/<disposable-namespace>/` is
-     empty, marker removed, and subsequent sign-in recreates a fresh namespace.
+7. **Deferred/unverified for this rollout — disposable account-deletion and
+   stale-session check:**
+   - Deferred because no disposable allowlisted Google identity is available;
+     record as unverified/deferred — never delete a personal namespace.
+   - If a disposable identity is later available, only then run: delete in tab
+     1 and attempt an unsafe mutation in tab 2; expect `401` with a cleared
+     cookie, `POST /api/auth/signout` still returns `204`, and
+     `gcloud storage ls gs://ograph.blog/<disposable-namespace>/` is empty,
+     marker removed, and subsequent sign-in recreates a fresh namespace.
 
 8. **Smoke-test cleanup:** remove disposable art/cards/staged objects through
    the UI and confirm via read-only `gcloud storage ls`.
@@ -377,25 +399,26 @@ timeout, CPU boost, ingress, and SHORT-SHA image tag (never `:latest`).
 
 ```bash
 gcloud run services update-traffic ograph-card-generator \
-  --region=<region> --to-revisions=<prev-revision>=100
+  --project=ograph-blog --region=us-east1 --to-revisions=<prev-revision>=100
 ```
 
 - Secret-version rollback: redeploy with `--set-secrets` pinned to the prior
-  version, or re-enable the prior secret version. Keeping `SESSION_SECRET`
-  unchanged preserves active sessions across code rollbacks; rotating it
-  invalidates existing sessions.
+  version of `ograph-session-secret` / `ograph-allowlist-json`, or re-enable the
+  prior secret version. Keeping `SESSION_SECRET` unchanged preserves active
+  sessions across code rollbacks; rotating it invalidates existing sessions.
 - Confirm traffic and revision configuration with
-  `gcloud run services describe ograph-card-generator --project=<project> --region=<region>`.
+  `gcloud run services describe ograph-card-generator --project=ograph-blog --region=us-east1`.
 
 ## 9. Troubleshooting
 
 - **Sign-in popup/button blocked:** confirm `APP_ORIGIN` exactly matches the
   browser origin and `https://app.ograph.blog` is an authorized GIS JavaScript
-  origin; check CSP/COOP headers and ensure Cloudflare Rocket Loader/Auto Minify/
-  Email Obfuscation are disabled.
+  origin; check CSP/COOP headers. If orange-cloud proxied (Option A), disable
+  Cloudflare Rocket Loader/Auto Minify/Email Obfuscation/Web Analytics/Zaraz; for
+  DNS-only Option B, check the domain mapping and `ghs.googlehosted.com` CNAME.
 - **Everything returns 401/403 after deploy:** check `APP_ORIGIN`,
   `SESSION_COOKIE_SECURE`, Cloudflare hostname/path routing, and that `Origin`
-  headers pass unchanged through the Worker/mapping.
+  headers pass unchanged through the Option B mapping (or future Worker path).
 - **500 storage errors or timeouts:** confirm runtime service account bucket
   access, `STORAGE_BACKEND=gcs`, `GCP_PROJECT_ID`/`GCS_BUCKET`, and remember the
   adapter's 10 s per-GCS-operation timeout for 20 MiB uploads.
