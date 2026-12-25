@@ -123,7 +123,7 @@ def test_staging_upload_list_delete_success_and_purge() -> None:
     stored, info = storage.read("alice/_staging/demo.pdf")
     assert stored == PDF
     assert info.content_type == "application/pdf"
-    assert info.cache_control == "public, max-age=60, s-maxage=86400"
+    assert info.cache_control == "private, max-age=0"
 
     listed = client.get("/api/staging", headers=_headers(csrf))
     assert listed.status_code == 200

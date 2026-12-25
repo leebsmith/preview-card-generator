@@ -13,6 +13,7 @@ from ograph.adapters.gcs.protocol import (
     StorageNotFound,
     StoragePreconditionFailed,
 )
+from ograph.domain.cards import TARGET_CACHE_CONTROL
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,7 @@ class AddObjectHook:
     target_key: str
     data: bytes = b""
     content_type: str = "application/pdf"
-    cache_control: str = "public, max-age=60, s-maxage=86400"
+    cache_control: str = TARGET_CACHE_CONTROL
 
 
 ObjectHook = RemoveObjectHook | AddObjectHook

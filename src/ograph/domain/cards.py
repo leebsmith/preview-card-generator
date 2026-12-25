@@ -56,7 +56,10 @@ RESERVED_NAMES = frozenset({"_namespace.json"})
 
 HTML_CONTENT_TYPE = "text/html; charset=utf-8"
 PDF_CONTENT_TYPE = "application/pdf"
-TARGET_CACHE_CONTROL = "public, max-age=60, s-maxage=86400"
+# Cloudflare Cache Rule owns the 1-day Edge TTL on published paths, so GCS
+# objects use private, max-age=0 to prevent Google's shared cache from serving
+# deleted objects; CloudflareHttpPurger remains the single purge authority.
+TARGET_CACHE_CONTROL = "private, max-age=0"
 
 ImageFormat = Literal["PNG", "JPEG", "WEBP"]
 _JPEG_SOF_MARKERS = frozenset(
