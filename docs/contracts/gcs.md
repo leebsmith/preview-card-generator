@@ -142,13 +142,14 @@ Sessions are fixed-TTL signed cookies, so other devices' cookies remain valid
 until their TTL expires after account deletion (accepted for v1). To prevent a
 stale cookie from silently creating markerless orphan objects, unsafe
 (`POST`) protected routes other than idempotent account teardown verify the
-namespace marker exists before mutating storage; if the marker is gone, the
-route returns `401 unauthenticated` and clears the stale cookie. Account
-teardown itself remains idempotent when the marker is already absent (it lists
-and removes any remaining owned objects and clears the cookie). Signing in
-again non-destructively scaffolds a fresh empty namespace. Safe
-reads/`GET /api/session` may continue to report the signed-in session until TTL
-expiry or re-sign-in, but cannot write markerless objects.
+namespace marker after acquiring the per-namespace mutation lock and before
+mutating storage; if the marker is gone, the route returns `401
+unauthenticated` and clears the stale cookie. Account teardown itself remains
+idempotent when the marker is already absent (it lists and removes any
+remaining owned objects and clears the cookie). Signing in again
+non-destructively scaffolds a fresh empty namespace. Safe reads/`GET
+/api/session` may continue to report the signed-in session until TTL expiry or
+re-sign-in, but cannot write markerless objects.
 
 ## Offline testing
 

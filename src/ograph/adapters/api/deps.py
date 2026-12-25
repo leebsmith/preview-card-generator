@@ -121,24 +121,7 @@ def require_session(request: Request) -> SessionContext:
             SESSION_EXPIRED_MESSAGE,
             clear_session_cookie=resolution.clear_cookie,
         )
-    context = resolution.context
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path != (
-        "/api/account/delete"
-    ):
-        storage = getattr(request.app.state, "storage", None)
-        if storage is not None:
-            try:
-                marker = storage.head(namespace_marker_key(context.namespace_slug))
-            except StorageError as exc:
-                raise ApiError(500, "storage_failure", str(exc)) from exc
-            if marker is None:
-                raise ApiError(
-                    401,
-                    "unauthenticated",
-                    SESSION_EXPIRED_MESSAGE,
-                    clear_session_cookie=True,
-                )
-    return context
+    return resolution.context
 
 
 def namespace_write_lock(
@@ -156,10 +139,24 @@ def namespace_write_lock(
 
     Raises:
         NamespaceLockBusyError: If another mutation currently holds the lock.
+        ApiError: HTTP 401 when a protected mutation's namespace marker is
+            absent after the lock is acquired (stale post-deletion session).
     """
     storage = request.app.state.storage
     handle = acquire_namespace_lock(storage, session.namespace_slug)
     try:
+        if request.url.path != "/api/account/delete":
+            try:
+                marker = storage.head(namespace_marker_key(session.namespace_slug))
+            except StorageError as exc:
+                raise ApiError(500, "storage_failure", str(exc)) from exc
+            if marker is None:
+                raise ApiError(
+                    401,
+                    "unauthenticated",
+                    SESSION_EXPIRED_MESSAGE,
+                    clear_session_cookie=True,
+                )
         yield handle
     finally:
         release_namespace_lock(storage, handle)
