@@ -21,8 +21,8 @@ class FailureRule:
     """Scripted failure injection rule for the in-memory storage fake.
 
     Attributes:
-        operation: Storage operation to match (``head``, ``read``, ``write``,
-            ``copy``, or ``delete``).
+        operation: Storage operation to match (``head``, ``read``,
+            ``read_prefix``, ``write``, ``copy``, or ``delete``).
         key: Primary object key to match; for ``copy`` this is the destination key.
         timing: Raise ``before`` performing the operation or ``after`` it succeeds.
         remaining: Number of matching calls that should raise before the rule expires.
@@ -280,6 +280,31 @@ class InMemoryObjectStorage:
         data, info = existing
         self._maybe_fail("read", key, "after")
         return data, info
+
+    def read_prefix(self, key: str, max_bytes: int) -> tuple[bytes, ObjectInfo]:
+        """Read at most ``max_bytes`` leading object bytes plus metadata.
+
+        Args:
+            key: Object key to read.
+            max_bytes: Positive maximum number of leading bytes to return.
+
+        Returns:
+            Tuple of ``(prefix_data, object_info)``.
+
+        Raises:
+            ValueError: If ``max_bytes`` is not positive.
+            StorageNotFound: If the object does not exist.
+            InjectedStorageFailure: If a scripted failure rule triggers.
+        """
+        if max_bytes <= 0:
+            raise ValueError("max_bytes must be positive")
+        self._maybe_fail("read_prefix", key, "before")
+        existing = self._objects.get(key)
+        if existing is None:
+            raise StorageNotFound(f"object not found: {key}")
+        data, info = existing
+        self._maybe_fail("read_prefix", key, "after")
+        return data[:max_bytes], info
 
     def write(
         self,

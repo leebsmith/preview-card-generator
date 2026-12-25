@@ -234,3 +234,25 @@ def test_execute_cleanup_plan_handles_missing_ids_purge_failures_and_conflicts()
         execute_cleanup_plan(storage, observed)
     assert excinfo.value.code == "pdf_appeared"
     assert storage.head("alice/cards/demo.html") is not None
+
+
+def test_read_prefix_is_bounded_and_preserves_metadata_errors() -> None:
+    storage = InMemoryObjectStorage()
+    info = storage.seed(
+        "alice/card_art/pic.png",
+        b"abcdefghij",
+        content_type="image/png",
+        cache_control="cc",
+    )
+    assert storage.read_prefix("alice/card_art/pic.png", 4) == (b"abcd", info)
+    assert storage.read_prefix("alice/card_art/pic.png", 100) == (b"abcdefghij", info)
+    with pytest.raises(ValueError):
+        storage.read_prefix("alice/card_art/pic.png", 0)
+    with pytest.raises(StorageNotFound):
+        storage.read_prefix("missing", 4)
+    failing = InMemoryObjectStorage(
+        failures=[FailureRule("read_prefix", "k", timing="before", remaining=1)]
+    )
+    failing.seed("k", b"data", content_type="text/plain", cache_control="cc")
+    with pytest.raises(InjectedStorageFailure):
+        failing.read_prefix("k", 2)

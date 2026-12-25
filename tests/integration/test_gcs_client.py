@@ -69,12 +69,16 @@ class _FakeBlob:
     def download_as_bytes(
         self,
         *,
+        start: int | None = None,
+        end: int | None = None,
         if_generation_match: int | None = None,
         timeout: float | None = None,
     ) -> bytes:
         self.bucket.download_calls.append(
             {
                 "key": self.name,
+                "start": start,
+                "end": end,
                 "if_generation_match": if_generation_match,
                 "timeout": timeout,
             }
@@ -86,7 +90,10 @@ class _FakeBlob:
             raise google_exceptions.NotFound("missing")
         if if_generation_match is not None and stored.generation != if_generation_match:
             raise google_exceptions.PreconditionFailed("generation mismatch")
-        return stored._data
+        if start is None and end is None:
+            return stored._data
+        slice_end = None if end is None else end + 1
+        return stored._data[start:slice_end]
 
     def delete(
         self, *, if_generation_match: int | None = None, timeout: float | None = None
@@ -292,6 +299,8 @@ def test_head_read_and_metadata_conversion() -> None:
     assert read_info == info
     assert bucket.download_calls[-1] == {
         "key": "k",
+        "start": None,
+        "end": None,
         "if_generation_match": 12,
         "timeout": 4.5,
     }
@@ -476,3 +485,32 @@ def test_from_settings_uses_adc_client_and_bucket(monkeypatch) -> None:
     client = GoogleCloudStorage.from_settings("proj", "ograph.blog", timeout_seconds=8.0)
     assert calls == [{"project": "proj"}, {"bucket": "ograph.blog"}]
     assert client.list("nothing/") == []
+
+
+def test_read_prefix_uses_generation_guarded_range_and_maps_errors() -> None:
+    bucket = _FakeBucket()
+    bucket.seed("k", b"abcdefghij", generation=15)
+    client = GoogleCloudStorage(bucket, timeout_seconds=4.5)
+
+    data, info = client.read_prefix("k", 4)
+    assert data == b"abcd"
+    assert info.key == "k"
+    assert info.generation == 15
+    assert bucket.download_calls[-1] == {
+        "key": "k",
+        "start": 0,
+        "end": 3,
+        "if_generation_match": 15,
+        "timeout": 4.5,
+    }
+    assert client.read_prefix("k", 100)[0] == b"abcdefghij"
+
+    with pytest.raises(StorageNotFound):
+        client.read_prefix("missing", 4)
+    with pytest.raises(ValueError):
+        client.read_prefix("k", 0)
+
+    bucket.download_error = google_exceptions.Forbidden("prefix-secret")
+    with pytest.raises(StorageError) as excinfo:
+        client.read_prefix("k", 4)
+    assert "prefix-secret" not in str(excinfo.value)

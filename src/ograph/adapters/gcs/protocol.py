@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 
 PurgeFn = Callable[[tuple[str, ...]], None]
 FailureTiming = Literal["before", "after"]
-OperationName = Literal["head", "read", "write", "copy", "delete"]
+OperationName = Literal["head", "read", "read_prefix", "write", "copy", "delete"]
 
 
 class StorageError(Exception):
@@ -70,6 +70,27 @@ class ObjectStorage(Protocol):
             Tuple of ``(data, object_info)``.
 
         Raises:
+            StorageNotFound: If the object does not exist.
+        """
+        ...
+
+    def read_prefix(self, key: str, max_bytes: int) -> tuple[bytes, ObjectInfo]:
+        """Read at most ``max_bytes`` leading object bytes plus metadata.
+
+        Used for header sniffing of large immutable objects without downloading
+        full payloads. The read remains generation-guarded against concurrent
+        replacement.
+
+        Args:
+            key: Object key to read.
+            max_bytes: Positive maximum number of leading bytes to return.
+
+        Returns:
+            Tuple of ``(prefix_data, object_info)`` where ``prefix_data`` has
+            at most ``max_bytes`` bytes (fewer when the object is smaller).
+
+        Raises:
+            ValueError: If ``max_bytes`` is not positive.
             StorageNotFound: If the object does not exist.
         """
         ...

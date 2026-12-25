@@ -656,3 +656,77 @@ def test_delete_fails_closed_when_reference_card_read_fails(valid_png: bytes) ->
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "storage_failure"
     assert storage.head("alice/card_art/orphan.png") is not None
+
+
+def test_list_art_uses_bounded_header_reads_with_large_header_fallback(valid_png: bytes) -> None:
+    class TrackingStorage(InMemoryObjectStorage):
+        def __init__(self) -> None:
+            super().__init__()
+            self.full_reads: list[str] = []
+            self.prefix_calls: list[tuple[str, int]] = []
+
+        def read(self, key: str) -> tuple[bytes, ObjectInfo]:
+            self.full_reads.append(key)
+            return super().read(key)
+
+        def read_prefix(self, key: str, max_bytes: int) -> tuple[bytes, ObjectInfo]:
+            self.prefix_calls.append((key, max_bytes))
+            return super().read_prefix(key, max_bytes)
+
+    storage = TrackingStorage()
+    app, _ = _app(storage)
+    client = TestClient(app)
+    csrf = _sign_in(client)
+
+    padded_png = valid_png + (b"\x00" * (64 * 1024 + 100))
+    app_length = 65535
+    late_sof_jpeg = (
+        b"\xff\xd8\xff\xe1"
+        + app_length.to_bytes(2, "big")
+        + (b"x" * (app_length - 2))
+        + b"\xff\xc0\x00\x11\x08"
+        + (315).to_bytes(2, "big")
+        + (600).to_bytes(2, "big")
+        + (b"\x00" * 8)
+        + b"\xff\xd9"
+    )
+    assert len(padded_png) > 64 * 1024
+    assert len(late_sof_jpeg) > 64 * 1024
+    _seed_art(storage, "late.jpg", late_sof_jpeg, "image/jpeg")
+    _seed_art(storage, "large.png", padded_png, "image/png")
+    _seed_art(storage, "small.png", valid_png, "image/png")
+    storage.full_reads.clear()
+    storage.prefix_calls.clear()
+
+    response = client.get("/api/art", headers=_post_headers(csrf))
+    assert response.status_code == 200
+    items = {item["filename"]: item for item in response.json()["art"]}
+    assert items["large.png"]["format"] == "PNG"
+    assert (items["large.png"]["width"], items["large.png"]["height"]) == (1200, 630)
+    assert items["large.png"]["size_bytes"] == len(padded_png)
+    assert items["late.jpg"]["format"] == "JPEG"
+    assert (items["late.jpg"]["width"], items["late.jpg"]["height"]) == (600, 315)
+    assert items["late.jpg"]["size_bytes"] == len(late_sof_jpeg)
+    assert items["small.png"]["format"] == "PNG"
+    assert storage.prefix_calls == [
+        ("alice/card_art/large.png", 64 * 1024),
+        ("alice/card_art/late.jpg", 64 * 1024),
+        ("alice/card_art/small.png", 64 * 1024),
+    ]
+    assert storage.full_reads == ["alice/card_art/late.jpg"]
+
+
+def test_list_art_fails_closed_when_prefix_read_fails(valid_png: bytes) -> None:
+    class FailingPrefixStorage(InMemoryObjectStorage):
+        def read_prefix(self, key: str, max_bytes: int) -> tuple[bytes, ObjectInfo]:
+            del key, max_bytes
+            raise StorageError("prefix denied")
+
+    storage = FailingPrefixStorage()
+    app, _ = _app(storage)
+    client = TestClient(app)
+    csrf = _sign_in(client)
+    _seed_art(storage, "pic.png", valid_png, "image/png")
+    response = client.get("/api/art", headers=_post_headers(csrf))
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "storage_failure"

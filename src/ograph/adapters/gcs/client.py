@@ -184,6 +184,44 @@ class GoogleCloudStorage:
             self._raise_mapped("read", exc)
             raise AssertionError("unreachable") from exc
 
+    def read_prefix(self, key: str, max_bytes: int) -> tuple[bytes, ObjectInfo]:
+        """Read at most ``max_bytes`` leading object bytes plus metadata.
+
+        Uses a bounded GCS range download guarded by the object's generation so
+        header sniffing avoids transferring full payloads.
+
+        Args:
+            key: Object key to read.
+            max_bytes: Positive maximum number of leading bytes to return.
+
+        Returns:
+            Tuple of ``(prefix_data, object_info)``.
+
+        Raises:
+            ValueError: If ``max_bytes`` is not positive.
+            StorageNotFound: If the object does not exist.
+            StorageError: For sanitized backend failures.
+        """
+        if max_bytes <= 0:
+            raise ValueError("max_bytes must be positive")
+        try:
+            blob = self._bucket.get_blob(key, timeout=self._metadata_timeout)
+            if blob is None:
+                raise StorageNotFound(f"object not found: {key}")
+            info = self._info(blob)
+            data = blob.download_as_bytes(
+                start=0,
+                end=max_bytes - 1,
+                if_generation_match=blob.generation,
+                timeout=self._transfer_timeout,
+            )
+            return bytes(data), info
+        except StorageNotFound:
+            raise
+        except Exception as exc:
+            self._raise_mapped("read_prefix", exc)
+            raise AssertionError("unreachable") from exc
+
     def write(
         self,
         key: str,

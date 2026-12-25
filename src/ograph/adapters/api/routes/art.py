@@ -55,6 +55,8 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
+ART_HEADER_SNIFF_BYTES = 64 * 1024
+
 DUPLICATE_ART_MESSAGE = (
     "An art file named {filename} already exists. Filenames are immutable; "
     "choose a different filename, or delete the existing file if it is unreferenced."
@@ -112,6 +114,36 @@ def _load_references(
     )
 
 
+def _read_art_header(
+    storage: ObjectStorage,
+    key: str,
+) -> tuple[bytes, ObjectInfo]:
+    """Read enough art bytes for raster sniffing without full downloads.
+
+    Uses a bounded prefix read first; only falls back to a full read when a
+    larger object's raster header was not parseable within the prefix (for
+    example a JPEG whose SOF segment follows extensive metadata).
+
+    Args:
+        storage: Object storage implementation.
+        key: Art object key.
+
+    Returns:
+        Tuple of ``(data_for_sniffing, object_info)``.
+
+    Raises:
+        ApiError: HTTP 500 when storage reading fails.
+    """
+    try:
+        prefix, info = storage.read_prefix(key, ART_HEADER_SNIFF_BYTES)
+        if len(prefix) < ART_HEADER_SNIFF_BYTES or sniff_raster(prefix) is not None:
+            return prefix, info
+        raw, info = storage.read(key)
+        return raw, info
+    except StorageError as exc:
+        raise ApiError(500, "storage_failure", str(exc)) from exc
+
+
 def _art_item(
     settings: ApiSettings,
     namespace_slug: str,
@@ -154,8 +186,9 @@ def list_art(
 ) -> ArtListResponse:
     """List owned card art with reference/orphan flags.
 
-    M4 reads object bytes to sniff legacy-compatible dimensions offline; M6
-    should avoid full-object downloads by caching metadata/thumbnails.
+    Sniffs legacy-compatible dimensions from a bounded header prefix, falling
+    back to a full read only when a larger object's header is not parseable in
+    that prefix.
 
     Args:
         request: Incoming HTTP request carrying app state.
@@ -176,10 +209,7 @@ def list_art(
     items: list[ArtItem] = []
     for filename in filenames:
         key = f"{user}/card_art/{filename}"
-        try:
-            raw, info = storage.read(key)
-        except StorageError as exc:
-            raise ApiError(500, "storage_failure", str(exc)) from exc
+        raw, info = _read_art_header(storage, key)
         referenced_by = data.references.get(filename, ())
         items.append(_art_item(settings, user, filename, info, raw, referenced_by))
     return ArtListResponse(art=items)
