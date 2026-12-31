@@ -52,6 +52,10 @@ real adapter protocol, failure mapping, and account-teardown invariants.
 - `PURGE_BACKEND=none|cloudflare` defaults to `none`.
 - `GCP_PROJECT_ID` is required when either real backend is selected;
   `GCS_BUCKET` is required when `STORAGE_BACKEND=gcs`.
+- `NAMESPACE_DIRECTORY_BUCKET` is required when `STORAGE_BACKEND=gcs` and must
+  differ from `GCS_BUCKET`: the public content bucket is anonymously readable,
+  so the private namespace ownership directory (`namespaces/directory.json`)
+  must live in a separate private bucket.
 - `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_PURGE_TOKEN_SECRET` are required when
   `PURGE_BACKEND=cloudflare`;
   `CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION` defaults to `latest`.
@@ -103,6 +107,21 @@ Error mapping and sanitization:
 - `NAMESPACE_MARKER_CACHE_CONTROL` remains `public, max-age=60` for the internal
   `_namespace.json` marker, which is excluded from the public Cache Rule.
 
+## Private namespace directory
+
+- `NAMESPACE_DIRECTORY_BUCKET` stores `namespaces/directory.json` with
+  `Cache-Control: no-store`. The payload maps each slug to `{owner_sub,
+  created_at}` and is the single source of truth for ownership and the
+  one-namespace-per-principal invariant.
+- Reads/writes use optimistic generation preconditions; conflicts retry a
+  bounded read-check-write loop, and malformed payloads fail closed as safe
+  storage errors.
+- Account deletion removes the directory record after public content teardown
+  succeeds and before the session cookie is cleared; a directory failure keeps
+  the session for retry.
+- The public content bucket remains untouched for auth data: no owner subs,
+  emails, or allowlist records may be written under `ograph.blog`.
+
 ## Failure behavior and invariants
 
 - Publish/cleanup/account operations use optimistic generation preconditions
@@ -148,7 +167,8 @@ mutating storage; if the marker is gone, the route returns `401
 unauthenticated` and clears the stale cookie. Account teardown itself remains
 idempotent when the marker is already absent (it lists and removes any
 remaining owned objects and clears the cookie). Signing in again
-non-destructively scaffolds a fresh empty namespace. Safe reads/`GET
+is prompted for a fresh namespace slug and non-destructively scaffolds that
+empty namespace. Safe reads/`GET
 /api/session` may continue to report the signed-in session until TTL expiry or
 re-sign-in, but cannot write markerless objects.
 

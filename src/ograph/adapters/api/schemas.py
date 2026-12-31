@@ -58,11 +58,14 @@ class GoogleSignInRequest(BaseModel):
 
     Attributes:
         credential: Encoded Google ID token credential from the GIS callback.
+        namespace_slug: Optional namespace slug chosen during first-sign-in
+            onboarding; ignored when the principal already owns a namespace.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     credential: str
+    namespace_slug: str | None = None
 
 
 class SessionUser(BaseModel):
@@ -88,11 +91,14 @@ class SessionResponse(BaseModel):
         authenticated: Whether a valid signed session is active.
         user: Authenticated user details when active.
         csrf_token: Per-session CSRF token when active.
+        onboarding_required: True when an admitted principal has no namespace
+            and must choose a slug before a session is issued.
     """
 
     authenticated: bool
     user: SessionUser | None = None
     csrf_token: str | None = None
+    onboarding_required: bool | None = None
 
 
 class AuthConfigResponse(BaseModel):

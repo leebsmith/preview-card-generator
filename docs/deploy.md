@@ -255,7 +255,8 @@ gcloud builds submit --project=ograph-blog --tag="${IMAGE}" .
 Reuse the existing M0 runtime service account
 `ograph-app@ograph-blog.iam.gserviceaccount.com` with only:
 
-- Bucket-scoped `roles/storage.objectUser` on `gs://ograph.blog` (no
+- Bucket-scoped `roles/storage.objectUser` on `gs://ograph.blog` and on the
+  private namespace-directory bucket named by `NAMESPACE_DIRECTORY_BUCKET` (no
   project-level Storage roles).
 - Secret-scoped `roles/secretmanager.secretAccessor` on
   `ograph-session-secret`, `ograph-allowlist-json`, and
@@ -323,7 +324,7 @@ gcloud run deploy ograph-card-generator \
   --memory=1GiB --cpu=2 --concurrency=4 \
   --min-instances=0 --max-instances=2 \
   --cpu-boost --timeout=120 \
-  --set-env-vars=PUBLIC_BASE_URL=https://ograph.blog,APP_ORIGIN=https://app.ograph.blog,GOOGLE_CLIENT_ID=<gis-client-id>,STORAGE_BACKEND=gcs,PURGE_BACKEND=cloudflare,GCP_PROJECT_ID=ograph-blog,GCS_BUCKET=ograph.blog,CLOUDFLARE_ZONE_ID=<cloudflare-zone-id>,CLOUDFLARE_PURGE_TOKEN_SECRET=cloudflare-cache-purge-token,CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest,SESSION_TTL_SECONDS=28800,SESSION_COOKIE_SECURE=true \
+  --set-env-vars=PUBLIC_BASE_URL=https://ograph.blog,APP_ORIGIN=https://app.ograph.blog,GOOGLE_CLIENT_ID=<gis-client-id>,STORAGE_BACKEND=gcs,PURGE_BACKEND=cloudflare,GCP_PROJECT_ID=ograph-blog,GCS_BUCKET=ograph.blog,NAMESPACE_DIRECTORY_BUCKET=<private-namespace-directory-bucket>,CLOUDFLARE_ZONE_ID=<cloudflare-zone-id>,CLOUDFLARE_PURGE_TOKEN_SECRET=cloudflare-cache-purge-token,CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION=latest,SESSION_TTL_SECONDS=28800,SESSION_COOKIE_SECURE=true \
   --set-secrets=SESSION_SECRET=ograph-session-secret:1,ALLOWLIST_JSON=ograph-allowlist-json:1
 ```
 
@@ -339,6 +340,14 @@ gcloud run deploy ograph-card-generator \
   `STORAGE_BACKEND=gcs` and `PURGE_BACKEND=cloudflare` are configured; the
   `ALLOW_OFFLINE_BACKENDS=true` override is only for an intentional offline
   Cloud Run run.
+- `NAMESPACE_DIRECTORY_BUCKET` must be a private bucket distinct from public
+  `GCS_BUCKET`; it holds `namespaces/directory.json` (owner `sub`, slug,
+  creation timestamp) and is required whenever `STORAGE_BACKEND=gcs`. Grant the
+  runtime service account bucket-scoped `roles/storage.objectUser` on it.
+- `ALLOWLIST_JSON` entries admit verified identities only (`email` and/or
+  `sub`). Legacy `namespace_slug` entries remain accepted as one-time
+  first-sign-in migration hints; new admitted users choose a unique slug in the
+  browser before a session cookie is issued.
 - `--allow-unauthenticated --ingress=all` is required because Cloud Run is the
   public app origin; application auth remains GIS + signed session cookie.
 - `--timeout=120` is the initial setting; `--timeout=300` is an acceptable
@@ -462,7 +471,7 @@ hardening revisions passed `/health`, CSP/COOP/`Cache-Control` header,
      1 and attempt an unsafe mutation in tab 2; expect `401` with a cleared
      cookie, `POST /api/auth/signout` still returns `204`, and
      `gcloud storage ls gs://ograph.blog/<disposable-namespace>/` is empty,
-     marker removed, and subsequent sign-in recreates a fresh namespace.
+     marker removed and directory record removed, and subsequent sign-in prompts for a fresh namespace slug.
 
 8. **Smoke-test cleanup:** remove disposable art/cards/staged objects through
    the UI and confirm via read-only `gcloud storage ls`.

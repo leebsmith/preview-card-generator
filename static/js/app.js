@@ -26,6 +26,10 @@
     "Google sign-in is temporarily unavailable. Please try again.";
   const GENERIC_SIGN_IN_ERROR = "Sign-in failed. Please try again.";
   const GENERIC_ACTION_ERROR = "The action could not be completed. Please try again.";
+  const NAMESPACE_REQUIRED_MESSAGE = "Enter a namespace slug to continue.";
+  const NAMESPACE_TAKEN_MESSAGE = "That namespace is already in use. Choose another.";
+  const INVALID_NAMESPACE_MESSAGE = "Namespace must use lowercase letters, numbers, and hyphens.";
+  const NAMESPACE_CONFLICT_MESSAGE = "Namespace setup conflict. Please contact the administrator.";
 
   /**
    * Shared DOM interaction helpers exposed to view components via window.
@@ -142,6 +146,11 @@
         accountDeletedNotice: "",
         hasAccountDeletedPurgeWarning: false,
         accountDeletedPurgeWarning: "",
+        needsNamespace: false,
+        namespaceDraft: "",
+        namespaceError: "",
+        hasNamespaceError: false,
+        pendingCredential: "",
 
         /**
          * Register shared handlers/listeners and bootstrap public config/session.
@@ -272,7 +281,14 @@
               { credential: credential },
               null
             );
-            if (result.ok && result.body && result.body.authenticated) {
+            if (result.ok && result.body && result.body.onboarding_required) {
+              this.pendingCredential = credential;
+              this.needsNamespace = true;
+              this.namespaceDraft = "";
+              this.clearNamespaceError();
+              this.authStatus = "";
+              this.hasAuthStatus = false;
+            } else if (result.ok && result.body && result.body.authenticated) {
               this.authStatus = "";
               this.hasAuthStatus = false;
               this.applySession(result.body, true);
@@ -309,6 +325,93 @@
         },
 
         /**
+         * Clear the inline namespace onboarding error.
+         */
+        clearNamespaceError: function () {
+          this.hasNamespaceError = false;
+          this.namespaceError = "";
+        },
+
+        /**
+         * Set the inline namespace onboarding error.
+         *
+         * @param {string} message - Error text to display.
+         */
+        setNamespaceError: function (message) {
+          this.namespaceError = message;
+          this.hasNamespaceError = true;
+        },
+
+        /**
+         * Submit the chosen namespace slug for first-sign-in onboarding.
+         */
+        submitNamespace: async function () {
+          if (this.busy || !this.pendingCredential) {
+            return;
+          }
+          const slug = String(this.namespaceDraft || "").trim();
+          if (!slug) {
+            this.setNamespaceError(NAMESPACE_REQUIRED_MESSAGE);
+            return;
+          }
+          this.busy = true;
+          this.clearAuthAlert();
+          this.clearNamespaceError();
+          this.setAuthStatus("Creating namespace…");
+          try {
+            const result = await window.ographApi.postJson(
+              "/api/auth/google",
+              { credential: this.pendingCredential, namespace_slug: slug },
+              null
+            );
+            if (result.ok && result.body && result.body.authenticated) {
+              this.pendingCredential = "";
+              this.needsNamespace = false;
+              this.namespaceDraft = "";
+              this.applySession(result.body, true);
+            } else {
+              this.handleNamespaceFailure(result);
+            }
+          } catch (error) {
+            this.setNamespaceError(SERVICE_UNAVAILABLE_MESSAGE);
+          } finally {
+            this.busy = false;
+            this.authStatus = "";
+            this.hasAuthStatus = false;
+          }
+        },
+
+        /**
+         * Map namespace onboarding API failures to user-facing messages.
+         *
+         * @param {{ok: boolean, status: number, body: Object}} result - API result.
+         */
+        handleNamespaceFailure: function (result) {
+          const code = result.body && result.body.error ? result.body.error.code : "";
+          if (code === "namespace_taken") {
+            this.setNamespaceError(NAMESPACE_TAKEN_MESSAGE);
+          } else if (code === "invalid_namespace") {
+            this.setNamespaceError(INVALID_NAMESPACE_MESSAGE);
+          } else if (code === "namespace_conflict") {
+            this.setNamespaceError(NAMESPACE_CONFLICT_MESSAGE);
+          } else if (code === "google_token_invalid") {
+            this.needsNamespace = false;
+            this.pendingCredential = "";
+            this.setAuthAlert(TOKEN_INVALID_MESSAGE);
+          } else if (code === "google_service_unavailable" || code === "onboarding_failed") {
+            this.setAuthAlert(SERVICE_UNAVAILABLE_MESSAGE);
+          } else if (code === "namespace_invalid") {
+            this.setAuthAlert("Namespace setup failed. Please contact the administrator.");
+          } else if (code === "not_authorized") {
+            this.needsNamespace = false;
+            this.pendingCredential = "";
+            this.setAuthAlert(NOT_AUTHORIZED_MESSAGE);
+          } else {
+            this.setNamespaceError(GENERIC_SIGN_IN_ERROR);
+          }
+        },
+
+        /**
          * Apply authenticated session details and navigate to the chosen route.
          *
          * @param {Object} session - Session response body.
@@ -329,6 +432,10 @@
           this.csrfToken = session.csrf_token || "";
           this.clearAuthAlert();
           this.clearAccountDeletedNotice();
+          this.needsNamespace = false;
+          this.pendingCredential = "";
+          this.namespaceDraft = "";
+          this.clearNamespaceError();
           this.syncStore();
           let route = DEFAULT_ROUTE;
           if (fromSignIn) {
@@ -424,6 +531,10 @@
           this.identityDesktop = "";
           this.identityMobile = "";
           this.csrfToken = "";
+          this.needsNamespace = false;
+          this.pendingCredential = "";
+          this.namespaceDraft = "";
+          this.clearNamespaceError();
           this.drawerOpen = false;
           this.drawerExpanded = "false";
           if (this.$store && this.$store.ographSession) {

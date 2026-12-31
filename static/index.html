@@ -14,9 +14,45 @@
       <div class="landing-card stack-4">
         <h1>ograph.blog</h1>
         <p>Manage OpenGraph preview cards, reusable artwork, and linked PDFs.</p>
-        <p class="helper-text">Sign in with your Google account to continue.</p>
-        <div id="gis-signin-container" class="gis-container"></div>
-        <p class="helper-text">Access is restricted to allowlisted Google accounts.</p>
+        <div x-show="!needsNamespace">
+          <p class="helper-text">Sign in with your Google account to continue.</p>
+          <div id="gis-signin-container" class="gis-container"></div>
+          <p class="helper-text">Access is restricted to allowlisted Google accounts.</p>
+        </div>
+        <div class="card-panel stack-4" id="namespace-onboarding" x-show="needsNamespace">
+          <h2>Choose your namespace</h2>
+          <p class="helper-text">
+            Each account owns one public namespace. Choose a slug for your cards and files; it
+            cannot be changed later.
+          </p>
+          <div class="field-row">
+            <label for="namespace-slug-input">Namespace slug</label>
+            <input
+              id="namespace-slug-input"
+              type="text"
+              x-model="namespaceDraft"
+              x-bind:disabled="busy"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="your-namespace"
+            />
+          </div>
+          <p class="helper-text">Lowercase letters, numbers, and hyphens only.</p>
+          <div
+            class="alert alert-error"
+            role="alert"
+            x-show="hasNamespaceError"
+            x-text="namespaceError"
+          ></div>
+          <button
+            type="button"
+            class="button button-primary"
+            x-on:click="submitNamespace"
+            x-bind:disabled="busy"
+          >
+            Create namespace
+          </button>
+        </div>
         <div
           class="alert alert-success"
           role="status"

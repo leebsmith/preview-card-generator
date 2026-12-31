@@ -389,38 +389,52 @@ def test_onboarding_storage_error_returns_503_without_cookie() -> None:
     assert "set-cookie" not in response.headers
 
 
-def test_strict_session_revalidation_rejects_removed_or_reslugged_identity() -> None:
-    for replacement_allowlist in (
-        "[]",
-        '[{"namespace_slug":"alice2","email":"alice@example.com","sub":"sub-alice"}]',
-    ):
-        app, storage, _ = _alice_app()
-        client = TestClient(app)
-        sign_in = _sign_in(client)
-        assert sign_in.status_code == 200
-        csrf = sign_in.json()["csrf_token"]
-        token = client.cookies.get("ograph_session")
-        assert token is not None
+def test_strict_session_revalidation_rejects_removed_identity() -> None:
+    app, storage, _ = _alice_app()
+    client = TestClient(app)
+    sign_in = _sign_in(client)
+    assert sign_in.status_code == 200
+    csrf = sign_in.json()["csrf_token"]
+    token = client.cookies.get("ograph_session")
+    assert token is not None
 
-        app.state.settings = replace(
-            app.state.settings,
-            allowlist=parse_allowlist(replacement_allowlist),
-        )
-        session = client.get("/api/session")
-        assert session.status_code == 200
-        assert session.json() == {"authenticated": False}
-        assert "ograph_session=" in session.headers.get("set-cookie", "")
-        assert storage.head(namespace_marker_key("alice2")) is None
+    app.state.settings = replace(
+        app.state.settings,
+        allowlist=parse_allowlist("[]"),
+    )
+    session = client.get("/api/session")
+    assert session.status_code == 200
+    assert session.json() == {"authenticated": False}
+    assert "ograph_session=" in session.headers.get("set-cookie", "")
+    assert storage.head(namespace_marker_key("alice2")) is None
 
-        fresh_client = TestClient(app)
-        fresh_client.cookies.set("ograph_session", token)
-        protected = fresh_client.post(
-            "/api/cards",
-            json={},
-            headers={"X-CSRF-Token": csrf, "Origin": ORIGIN},
-        )
-        assert protected.status_code == 401
-        assert protected.json()["error"]["code"] == "unauthenticated"
+    fresh_client = TestClient(app)
+    fresh_client.cookies.set("ograph_session", token)
+    protected = fresh_client.post(
+        "/api/cards",
+        json={},
+        headers={"X-CSRF-Token": csrf, "Origin": ORIGIN},
+    )
+    assert protected.status_code == 401
+    assert protected.json()["error"]["code"] == "unauthenticated"
+
+
+def test_changing_legacy_allowlist_slug_does_not_rescope_session() -> None:
+    app, storage, _ = _alice_app()
+    client = TestClient(app)
+    sign_in = _sign_in(client)
+    assert sign_in.status_code == 200
+    app.state.settings = replace(
+        app.state.settings,
+        allowlist=parse_allowlist(
+            '[{"namespace_slug":"alice2","email":"alice@example.com","sub":"sub-alice"}]'
+        ),
+    )
+    session = client.get("/api/session")
+    assert session.status_code == 200
+    assert session.json()["authenticated"] is True
+    assert session.json()["user"]["namespace_slug"] == "alice"
+    assert storage.head(namespace_marker_key("alice2")) is None
 
 
 def test_csrf_required_for_cards_and_signout_and_signout_clears_cookie() -> None:
@@ -523,18 +537,9 @@ def test_tampered_cookie_401_clears_cookie_on_unsafe_routes(path: str, secure: b
     _assert_session_cookie_cleared(response, secure=secure)
 
 
-@pytest.mark.parametrize(
-    "replacement_allowlist",
-    [
-        "[]",
-        '[{"namespace_slug":"alice2","email":"alice@example.com","sub":"sub-alice"}]',
-    ],
-)
 @pytest.mark.parametrize("path", ["/api/auth/signout", "/api/cards"])
-def test_removed_or_reslugged_session_cookie_401_clears_cookie(
-    path: str,
-    replacement_allowlist: str,
-) -> None:
+def test_removed_session_cookie_401_clears_cookie(path: str) -> None:
+    replacement_allowlist = "[]"
     app, storage, verifier = _alice_app()
     client = TestClient(app)
     sign_in = _sign_in(client)
@@ -655,3 +660,106 @@ def test_env_factory_fails_closed_on_missing_or_invalid_settings(
         monkeypatch.setenv(key, env[key])
     with pytest.raises(ConfigError):
         ApiSettings.from_env()
+
+
+def test_admission_only_allowlist_requires_namespace_onboarding_before_session() -> None:
+    allowlist = '[{"email":"new@example.com","sub":"sub-new"}]'
+    verifier = FakeGoogleTokenVerifier(
+        {"new-token": VerifiedIdentity("new@example.com", True, "sub-new")}
+    )
+    app = create_app(
+        settings=_settings(allowlist),
+        storage=InMemoryObjectStorage(),
+        verifier=verifier,
+    )
+    client = TestClient(app)
+
+    pending = _sign_in(client, "new-token")
+    assert pending.status_code == 200
+    assert pending.json() == {"authenticated": False, "onboarding_required": True}
+    assert "set-cookie" not in pending.headers
+    assert client.get("/api/session").json() == {"authenticated": False}
+    assert app.state.namespace_directory.get_by_owner("sub-new") is None
+    assert app.state.storage.head(namespace_marker_key("new")) is None
+
+    completed = client.post(
+        "/api/auth/google",
+        json={"credential": "new-token", "namespace_slug": "new"},
+        headers={"Origin": ORIGIN},
+    )
+    assert completed.status_code == 200
+    assert completed.json()["authenticated"] is True
+    assert completed.json()["user"]["namespace_slug"] == "new"
+    assert app.state.namespace_directory.get_by_owner("sub-new").slug == "new"
+    assert app.state.storage.read(namespace_marker_key("new"))[0] == MARKER_BODY
+    token = client.cookies.get("ograph_session")
+    assert token is not None
+    from ograph.adapters.api.security import load_session_token
+
+    loaded = load_session_token(SECRET, token, max_age=300)
+    assert loaded is not None
+    assert not hasattr(loaded, "namespace_slug")
+
+
+def test_namespace_onboarding_rejects_invalid_taken_and_second_namespaces() -> None:
+    allowlist = (
+        '[{"email":"alice@example.com","sub":"sub-alice"},'
+        '{"email":"bob@example.com","sub":"sub-bob"}]'
+    )
+    verifier = FakeGoogleTokenVerifier(
+        {
+            "alice-token": VerifiedIdentity("alice@example.com", True, "sub-alice"),
+            "bob-token": VerifiedIdentity("bob@example.com", True, "sub-bob"),
+        }
+    )
+    app = create_app(
+        settings=_settings(allowlist),
+        storage=InMemoryObjectStorage(),
+        verifier=verifier,
+    )
+    client = TestClient(app)
+    assert _sign_in(client, "alice-token").json()["onboarding_required"] is True
+
+    invalid = client.post(
+        "/api/auth/google",
+        json={"credential": "alice-token", "namespace_slug": "Bad Slug"},
+        headers={"Origin": ORIGIN},
+    )
+    assert invalid.status_code == 400
+    assert invalid.json()["error"]["code"] == "invalid_namespace"
+
+    created = client.post(
+        "/api/auth/google",
+        json={"credential": "alice-token", "namespace_slug": "alice"},
+        headers={"Origin": ORIGIN},
+    )
+    assert created.status_code == 200
+
+    second = TestClient(app).post(
+        "/api/auth/google",
+        json={"credential": "alice-token", "namespace_slug": "alice-2"},
+        headers={"Origin": ORIGIN},
+    )
+    assert second.status_code == 400
+    assert second.json()["error"]["code"] == "namespace_already_set"
+
+    bob_client = TestClient(app)
+    assert _sign_in(bob_client, "bob-token").json()["onboarding_required"] is True
+    taken = bob_client.post(
+        "/api/auth/google",
+        json={"credential": "bob-token", "namespace_slug": "alice"},
+        headers={"Origin": ORIGIN},
+    )
+    assert taken.status_code == 409
+    assert taken.json()["error"]["code"] == "namespace_taken"
+    assert app.state.namespace_directory.get_by_owner("sub-bob") is None
+
+
+def test_legacy_allowlist_slug_claims_existing_namespace_without_picker() -> None:
+    app, storage, _ = _alice_app()
+    response = _sign_in(TestClient(app))
+    assert response.status_code == 200
+    assert response.json()["authenticated"] is True
+    assert response.json()["user"]["namespace_slug"] == "alice"
+    assert app.state.namespace_directory.get_by_owner("sub-alice").slug == "alice"
+    assert storage.head(namespace_marker_key("alice")) is not None

@@ -28,6 +28,7 @@ from ograph.adapters.gcs import (
     PurgeFn,
 )
 from ograph.adapters.gis import GoogleIdTokenVerifier, GoogleTokenVerifier
+from ograph.adapters.namespace_directory import ObjectStorageNamespaceDirectory
 from ograph.adapters.secret_manager import GoogleSecretManagerAccessor
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -100,7 +101,7 @@ class RequestGuardMiddleware(BaseHTTPMiddleware):
                     return _apply_headers(path, response)
             else:
                 resolution = resolve_session(request, self._settings)
-                if resolution.context is None:
+                if resolution.identity is None:
                     response: JSONResponse = error_response(
                         401,
                         "unauthenticated",
@@ -110,7 +111,7 @@ class RequestGuardMiddleware(BaseHTTPMiddleware):
                         clear_session_cookie(response, self._settings)
                     return _apply_headers(path, response)
                 provided = request.headers.get("x-csrf-token")
-                if not csrf_token_matches(resolution.context.csrf_token, provided):
+                if not csrf_token_matches(resolution.identity.csrf_token, provided):
                     response = error_response(403, "csrf_failed", CSRF_FAILED_MESSAGE)
                     return _apply_headers(path, response)
         response = await call_next(request)
@@ -121,6 +122,7 @@ def create_app(
     *,
     settings: ApiSettings | None = None,
     storage: ObjectStorage | None = None,
+    directory_storage: ObjectStorage | None = None,
     purge: PurgeFn | None = None,
     verifier: GoogleTokenVerifier | None = None,
 ) -> FastAPI:
@@ -130,6 +132,9 @@ def create_app(
         settings: Runtime settings; defaults to environment-loaded settings.
         storage: Object storage implementation; defaults to the configured
             backend (in-memory fake unless ``STORAGE_BACKEND=gcs``).
+        directory_storage: Private object storage for the namespace ownership
+            directory; defaults to the configured private bucket in GCS mode or
+            a separate in-memory store.
         purge: Optional cache-purge callback; defaults to the configured
             backend (none unless ``PURGE_BACKEND=cloudflare``).
         verifier: Google ID-token verifier; defaults to the real Google
@@ -163,6 +168,16 @@ def create_app(
     else:
         resolved_storage = InMemoryObjectStorage()
 
+    if directory_storage is not None:
+        resolved_directory_storage = directory_storage
+    elif resolved_settings.storage_backend == "gcs":
+        resolved_directory_storage = GoogleCloudStorage.from_settings(
+            resolved_settings.gcp_project_id,
+            resolved_settings.namespace_directory_bucket,
+        )
+    else:
+        resolved_directory_storage = InMemoryObjectStorage()
+
     resolved_purge: PurgeFn | None = purge
     if resolved_purge is None and resolved_settings.purge_backend == "cloudflare":
         secret_accessor = GoogleSecretManagerAccessor(
@@ -178,6 +193,7 @@ def create_app(
 
     app.state.settings = resolved_settings
     app.state.storage = resolved_storage
+    app.state.namespace_directory = ObjectStorageNamespaceDirectory(resolved_directory_storage)
     app.state.catalog_cache = catalog.CatalogCache()
     app.state.purge = resolved_purge
     app.state.verifier = (

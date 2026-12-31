@@ -14,7 +14,7 @@ from ograph.adapters.api.config import ApiSettings
 
 SESSION_COOKIE_NAME = "ograph_session"
 SESSION_SALT = "ograph-session-v1"
-SESSION_VERSION = 1
+SESSION_VERSION = 2
 
 CONTENT_SECURITY_POLICY = "; ".join(
     [
@@ -39,13 +39,11 @@ class SessionPayload:
     Attributes:
         email: Verified normalized email.
         sub: Google subject identifier.
-        namespace_slug: Authorized public namespace prefix.
         csrf_token: Per-session CSRF token.
     """
 
     email: str
     sub: str
-    namespace_slug: str
     csrf_token: str
 
 
@@ -73,7 +71,6 @@ def create_session_token(secret: str, payload: SessionPayload) -> str:
         "v": SESSION_VERSION,
         "email": payload.email,
         "sub": payload.sub,
-        "namespace_slug": payload.namespace_slug,
         "csrf": payload.csrf_token,
     }
     return str(serializer.dumps(data))
@@ -101,14 +98,12 @@ def load_session_token(secret: str, token: str, *, max_age: int) -> SessionPaylo
         return None
     email = data.get("email")
     sub = data.get("sub")
-    namespace_slug = data.get("namespace_slug")
     csrf = data.get("csrf")
-    if not all(isinstance(value, str) and value for value in (email, sub, namespace_slug, csrf)):
+    if not all(isinstance(value, str) and value for value in (email, sub, csrf)):
         return None
     return SessionPayload(
         email=str(email),
         sub=str(sub),
-        namespace_slug=str(namespace_slug),
         csrf_token=str(csrf),
     )
 

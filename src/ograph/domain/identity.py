@@ -1,8 +1,10 @@
-"""Pure identity allowlist parsing, resolution, and namespace ownership rules.
+"""Pure admission allowlist parsing and identity resolution rules.
 
-The allowlist is configured server-side as JSON and maps verified Google
-identity attributes (email and/or canonical ``sub``) to one strict public
-``namespace_slug``. Raw emails never become storage paths.
+The allowlist is configured server-side as JSON and admits verified Google
+identity attributes (email and/or canonical ``sub``). Namespace ownership lives
+in the namespace directory, never in the allowlist. An optional legacy
+``namespace_slug`` field is accepted only as a migration hint for an existing
+principal's first sign-in.
 """
 
 from __future__ import annotations
@@ -25,17 +27,19 @@ class NamespaceOwnershipError(PermissionError):
 
 @dataclass(frozen=True)
 class AllowlistEntry:
-    """One allowlisted identity mapped to a public namespace slug.
+    """One admitted Google identity.
 
     Attributes:
-        namespace_slug: Validated public namespace prefix.
         email: Normalized lowercase verified email, or ``None`` if sub-only.
         sub: Optional canonical Google subject identifier.
+        legacy_namespace_slug: Optional legacy migration hint from the old
+            allowlist format; used only to claim an existing namespace on first
+            sign-in.
     """
 
-    namespace_slug: str
     email: str | None = None
     sub: str | None = None
+    legacy_namespace_slug: str | None = None
 
 
 def _normalize_email(value: object, *, context: str) -> str:
@@ -66,7 +70,7 @@ def _normalize_sub(value: object, *, context: str) -> str:
     """Validate a canonical Google subject identifier.
 
     Args:
-        value: Candidate subject string.
+        value: Candidate subject value.
         context: Description used in error messages.
 
     Returns:
@@ -81,11 +85,12 @@ def _normalize_sub(value: object, *, context: str) -> str:
 
 
 def parse_allowlist(raw_json: str) -> tuple[AllowlistEntry, ...]:
-    """Parse and validate the allowlist JSON configuration.
+    """Parse and validate the admission allowlist JSON configuration.
 
-    Rejects non-list roots, non-object entries, unknown keys, missing identity
-    keys, invalid or reserved namespace slugs, and duplicate namespace slugs,
-    case-insensitive emails, or sub identifiers. Fails closed on any error.
+    Rejects non-list roots, non-object entries, unknown keys, invalid identity
+    fields, duplicate case-insensitive emails or sub identifiers, and duplicate
+    legacy namespace hints. An entry without a legacy namespace slug is a
+    normal admission-only entry.
 
     Args:
         raw_json: JSON array string of allowlist entries.
@@ -106,7 +111,7 @@ def parse_allowlist(raw_json: str) -> tuple[AllowlistEntry, ...]:
         raise AllowlistConfigError("allowlist must be a JSON array")
 
     entries: list[AllowlistEntry] = []
-    seen_slugs: set[str] = set()
+    seen_legacy_slugs: set[str] = set()
     seen_emails: set[str] = set()
     seen_subs: set[str] = set()
 
@@ -117,19 +122,6 @@ def parse_allowlist(raw_json: str) -> tuple[AllowlistEntry, ...]:
         unknown = set(item) - ALLOWED_ALLOWLIST_KEYS
         if unknown:
             raise AllowlistConfigError(f"{context}: unknown keys: {', '.join(sorted(unknown))}")
-        if "namespace_slug" not in item:
-            raise AllowlistConfigError(f"{context}: namespace_slug is required")
-        raw_slug = item["namespace_slug"]
-        if not isinstance(raw_slug, str):
-            raise AllowlistConfigError(f"{context}: namespace_slug must be a string")
-        try:
-            namespace_slug = validate_user(raw_slug)
-        except CardValidationError as exc:
-            raise AllowlistConfigError(
-                f"{context}: namespace_slug must match ^[a-z0-9-]+$"
-            ) from exc
-        if namespace_slug in seen_slugs:
-            raise AllowlistConfigError(f"{context}: duplicate namespace_slug {namespace_slug!r}")
 
         email: str | None = None
         if "email" in item:
@@ -144,24 +136,39 @@ def parse_allowlist(raw_json: str) -> tuple[AllowlistEntry, ...]:
         if email is None and sub is None:
             raise AllowlistConfigError(f"{context}: email or sub is required")
 
-        seen_slugs.add(namespace_slug)
+        legacy_slug: str | None = None
+        if "namespace_slug" in item:
+            raw_slug = item["namespace_slug"]
+            if not isinstance(raw_slug, str):
+                raise AllowlistConfigError(f"{context}: namespace_slug must be a string")
+            try:
+                legacy_slug = validate_user(raw_slug)
+            except CardValidationError as exc:
+                raise AllowlistConfigError(
+                    f"{context}: namespace_slug must match ^[a-z0-9-]+$"
+                ) from exc
+            if legacy_slug in seen_legacy_slugs:
+                raise AllowlistConfigError(f"{context}: duplicate namespace_slug {legacy_slug!r}")
+
         if email is not None:
             seen_emails.add(email)
         if sub is not None:
             seen_subs.add(sub)
-        entries.append(AllowlistEntry(namespace_slug=namespace_slug, email=email, sub=sub))
+        if legacy_slug is not None:
+            seen_legacy_slugs.add(legacy_slug)
+        entries.append(AllowlistEntry(email=email, sub=sub, legacy_namespace_slug=legacy_slug))
 
     return tuple(entries)
 
 
-def resolve_namespace(
+def resolve_admission(
     entries: tuple[AllowlistEntry, ...],
     *,
     email: str,
     email_verified: bool,
     sub: str | None,
 ) -> AllowlistEntry | None:
-    """Resolve a verified Google identity to one allowlist entry.
+    """Resolve a verified Google identity to one admitted allowlist entry.
 
     Requires ``email_verified is True`` strictly. Email comparison is
     case-insensitive; when an entry specifies ``sub``, the token must carry the

@@ -32,6 +32,7 @@ def test_settings_accept_valid_real_backend_configuration() -> None:
             "PURGE_BACKEND": "Cloudflare",
             "GCP_PROJECT_ID": "proj",
             "GCS_BUCKET": "ograph.blog",
+            "NAMESPACE_DIRECTORY_BUCKET": "ograph-namespace-directory",
             "CLOUDFLARE_ZONE_ID": "zone",
             "CLOUDFLARE_PURGE_TOKEN_SECRET": "cf-token",
             "CLOUDFLARE_PURGE_TOKEN_SECRET_VERSION": "3",
@@ -42,6 +43,7 @@ def test_settings_accept_valid_real_backend_configuration() -> None:
     assert settings.purge_backend == "cloudflare"
     assert settings.gcp_project_id == "proj"
     assert settings.gcs_bucket == "ograph.blog"
+    assert settings.namespace_directory_bucket == "ograph-namespace-directory"
     assert settings.cloudflare_zone_id == "zone"
     assert settings.cloudflare_purge_token_secret == "cf-token"
     assert settings.cloudflare_purge_token_secret_version == "3"
@@ -55,6 +57,17 @@ def test_settings_accept_valid_real_backend_configuration() -> None:
         {"STORAGE_BACKEND": "gcs"},
         {"STORAGE_BACKEND": "gcs", "GCP_PROJECT_ID": "proj"},
         {"STORAGE_BACKEND": "gcs", "GCS_BUCKET": "ograph.blog"},
+        {
+            "STORAGE_BACKEND": "gcs",
+            "GCP_PROJECT_ID": "proj",
+            "GCS_BUCKET": "ograph.blog",
+        },
+        {
+            "STORAGE_BACKEND": "gcs",
+            "GCP_PROJECT_ID": "proj",
+            "GCS_BUCKET": "ograph.blog",
+            "NAMESPACE_DIRECTORY_BUCKET": "ograph.blog",
+        },
         {"PURGE_BACKEND": "cloudflare"},
         {
             "PURGE_BACKEND": "cloudflare",
@@ -100,6 +113,7 @@ def test_cloud_run_fails_closed_without_real_backends() -> None:
             "PURGE_BACKEND": "cloudflare",
             "GCP_PROJECT_ID": "proj",
             "GCS_BUCKET": "ograph.blog",
+            "NAMESPACE_DIRECTORY_BUCKET": "ograph-namespace-directory",
             "CLOUDFLARE_ZONE_ID": "zone",
             "CLOUDFLARE_PURGE_TOKEN_SECRET": "cf-token",
         }

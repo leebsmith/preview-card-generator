@@ -28,8 +28,8 @@ endpoint and screen work begins in Milestones 3–6.
 Always distinguish:
 
 - `namespace_slug` — the user's public namespace prefix (e.g. `maxutilitarian`),
-  matched in the server-side allowlist and used in URL templates:
-  `https://ograph.blog/<namespace_slug>/cards/<card_slug>.html`.
+  owned by the signed-in principal in the private namespace directory and used
+  in URL templates: `https://ograph.blog/<namespace_slug>/cards/<card_slug>.html`.
 - `card_slug` — a card stem matching `^[a-z0-9-]+$` (e.g. `smoke-test`), paired
   1:1 between `cards/<card_slug>.html` and `content/<card_slug>.pdf`.
 
@@ -106,6 +106,10 @@ UI state labels:
   iframe container without custom restyling.
 - Inline alert area beneath the button with a retry action.
 - Short note that access is restricted to allowlisted Google accounts.
+- First sign-in for an admitted account with no namespace shows a namespace
+  slug picker (`Create namespace`) with inline validation/conflict errors before
+  the authenticated shell is entered; legacy allowed entries claim their
+  existing namespace without the picker.
 - Generic denial message: “This Google account is not authorized to access this
   app.”
 - Distinct messages for expired/unverifiable token errors versus network or
@@ -132,9 +136,9 @@ Displays:
   PDFs, `_namespace.json`, folder markers, best-effort Cloudflare cache purge,
   and session invalidation.
 - States plainly that it does **not** affect the user's Google account or the
-  server allowlist entry, that signing in again scaffolds a fresh empty
-  namespace, and that social-platform caches outside `ograph.blog` may linger
-  briefly.
+  server allowlist entry, that signing in again requires choosing a fresh
+  namespace slug, and that social-platform caches outside `ograph.blog` may
+  linger briefly.
 - Requires typing the `namespace_slug` to enable the destructive button; shows
   mismatch errors inline; initial focus is on **Cancel**.
 - On success: clear state, call `disableAutoSelect()`, return to `/`, and show
@@ -143,8 +147,8 @@ Displays:
   bookmarkable query parameter). If the response includes
   `warnings: ["cache_purge_failed"]`, the landing view also shows an amber
   best-effort purge warning beside the success notice. The identity remains
-  allowlisted; signing in again non-destructively scaffolds a fresh empty
-  namespace.
+  allowlisted; signing in again prompts for a fresh namespace slug and
+  non-destructively scaffolds that empty namespace.
 - Partial failure: stay signed in, show a partial-failure/error state
   (`role="alert"`), and do not redirect as if deletion succeeded.
 

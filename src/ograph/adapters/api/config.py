@@ -94,6 +94,9 @@ class ApiSettings:
         purge_backend: Cache-purge backend selector (``none`` or ``cloudflare``).
         gcp_project_id: Google Cloud project ID for real GCS/Secret Manager.
         gcs_bucket: Bucket name used when ``storage_backend == "gcs"``.
+        namespace_directory_bucket: Private bucket storing namespace ownership
+            records. Required for the real GCS backend and must differ from
+            ``gcs_bucket``.
         cloudflare_zone_id: Cloudflare zone ID for real purge calls.
         cloudflare_purge_token_secret: Secret Manager secret name for purge token.
         cloudflare_purge_token_secret_version: Secret version selector.
@@ -111,6 +114,7 @@ class ApiSettings:
     purge_backend: str = "none"
     gcp_project_id: str = ""
     gcs_bucket: str = ""
+    namespace_directory_bucket: str = ""
     cloudflare_zone_id: str = ""
     cloudflare_purge_token_secret: str = ""
     cloudflare_purge_token_secret_version: str = "latest"
@@ -143,6 +147,12 @@ class ApiSettings:
         if self.storage_backend == "gcs":
             if not self.gcs_bucket.strip():
                 raise ConfigError("GCS_BUCKET is required when STORAGE_BACKEND=gcs")
+            if not self.namespace_directory_bucket.strip():
+                raise ConfigError("NAMESPACE_DIRECTORY_BUCKET is required when STORAGE_BACKEND=gcs")
+            if self.namespace_directory_bucket.strip() == self.gcs_bucket.strip():
+                raise ConfigError(
+                    "NAMESPACE_DIRECTORY_BUCKET must be a private bucket distinct from GCS_BUCKET"
+                )
         if self.purge_backend == "cloudflare":
             if not self.cloudflare_zone_id.strip():
                 raise ConfigError("CLOUDFLARE_ZONE_ID is required when PURGE_BACKEND=cloudflare")
@@ -224,6 +234,7 @@ class ApiSettings:
             purge_backend=purge_backend,
             gcp_project_id=source.get("GCP_PROJECT_ID", "").strip(),
             gcs_bucket=source.get("GCS_BUCKET", "").strip(),
+            namespace_directory_bucket=source.get("NAMESPACE_DIRECTORY_BUCKET", "").strip(),
             cloudflare_zone_id=source.get("CLOUDFLARE_ZONE_ID", "").strip(),
             cloudflare_purge_token_secret=source.get("CLOUDFLARE_PURGE_TOKEN_SECRET", "").strip(),
             cloudflare_purge_token_secret_version=source.get(

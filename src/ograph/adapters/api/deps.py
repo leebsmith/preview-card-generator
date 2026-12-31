@@ -17,7 +17,8 @@ from ograph.adapters.gcs import (
     acquire_namespace_lock,
     release_namespace_lock,
 )
-from ograph.domain.identity import resolve_namespace
+from ograph.adapters.namespace_directory import NamespaceDirectoryStorageError
+from ograph.domain.identity import resolve_admission
 from ograph.domain.namespace import namespace_marker_key
 
 SESSION_EXPIRED_MESSAGE = (
@@ -43,31 +44,46 @@ class SessionContext:
 
 
 @dataclass(frozen=True)
+class SessionIdentity:
+    """Verified principal identity decoded from a signed session cookie.
+
+    Attributes:
+        email: Verified normalized email.
+        sub: Google subject identifier.
+        csrf_token: Per-session CSRF token.
+    """
+
+    email: str
+    sub: str
+    csrf_token: str
+
+
+@dataclass(frozen=True)
 class SessionResolution:
     """Result of resolving a request's session cookie.
 
     Attributes:
-        context: Validated session context, or ``None``.
+        identity: Validated principal identity, or ``None``.
         clear_cookie: Whether the response should clear the cookie.
     """
 
-    context: SessionContext | None
+    identity: SessionIdentity | None
     clear_cookie: bool
 
 
 def resolve_session(request: Request, settings: ApiSettings) -> SessionResolution:
     """Resolve and strictly revalidate the signed session cookie.
 
-    Invalid/expired tokens and sessions whose allowlisted identity was removed
-    or whose ``namespace_slug`` changed are rejected; a live session is never
-    silently re-scoped to a different namespace.
+    Invalid or expired tokens and principals no longer admitted by the
+    allowlist are rejected. Namespace ownership is resolved separately from the
+    private namespace directory; the cookie never stores a namespace slug.
 
     Args:
         request: Incoming HTTP request.
         settings: Runtime settings including allowlist and signing secret.
 
     Returns:
-        Resolution with context or rejection/clear-cookie flag.
+        Resolution with verified principal identity or rejection/clear-cookie flag.
     """
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
@@ -79,22 +95,50 @@ def resolve_session(request: Request, settings: ApiSettings) -> SessionResolutio
     )
     if payload is None:
         return SessionResolution(None, True)
-    entry = resolve_namespace(
+    entry = resolve_admission(
         settings.allowlist,
         email=payload.email,
         email_verified=True,
         sub=payload.sub,
     )
-    if entry is None or entry.namespace_slug != payload.namespace_slug:
+    if entry is None:
         return SessionResolution(None, True)
     return SessionResolution(
-        SessionContext(
+        SessionIdentity(
             email=payload.email,
             sub=payload.sub,
-            namespace_slug=entry.namespace_slug,
             csrf_token=payload.csrf_token,
         ),
         False,
+    )
+
+
+def session_context_for(request: Request, identity: SessionIdentity) -> SessionContext | None:
+    """Resolve the principal's owned namespace into a session context.
+
+    Args:
+        request: Incoming HTTP request carrying the private namespace directory.
+        identity: Verified principal identity from the signed cookie.
+
+    Returns:
+        Session context including the owned namespace slug, or ``None`` when the
+        principal has no namespace directory record.
+
+    Raises:
+        ApiError: HTTP 503 when the namespace directory is unavailable.
+    """
+    directory = request.app.state.namespace_directory
+    try:
+        record = directory.get_by_owner(identity.sub)
+    except NamespaceDirectoryStorageError as exc:
+        raise ApiError(503, "directory_unavailable", "Namespace lookup is unavailable.") from exc
+    if record is None:
+        return None
+    return SessionContext(
+        email=identity.email,
+        sub=identity.sub,
+        namespace_slug=record.slug,
+        csrf_token=identity.csrf_token,
     )
 
 
@@ -114,14 +158,22 @@ def require_session(request: Request) -> SessionContext:
     """
     settings: ApiSettings = request.app.state.settings
     resolution = resolve_session(request, settings)
-    if resolution.context is None:
+    if resolution.identity is None:
         raise ApiError(
             401,
             "unauthenticated",
             SESSION_EXPIRED_MESSAGE,
             clear_session_cookie=resolution.clear_cookie,
         )
-    return resolution.context
+    context = session_context_for(request, resolution.identity)
+    if context is None:
+        raise ApiError(
+            401,
+            "unauthenticated",
+            SESSION_EXPIRED_MESSAGE,
+            clear_session_cookie=True,
+        )
+    return context
 
 
 def namespace_write_lock(

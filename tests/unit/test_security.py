@@ -27,7 +27,6 @@ def _payload() -> SessionPayload:
     return SessionPayload(
         email="alice@example.com",
         sub="sub-alice",
-        namespace_slug="alice",
         csrf_token="csrf-token",
     )
 

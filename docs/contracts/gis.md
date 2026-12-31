@@ -26,7 +26,16 @@ failure behavior, security headers, and drift/warning signals.
 - Email matching normalizes strip/lowercase. When an allowlist entry specifies
   `sub`, the token must carry the exact matching `sub`; email alone never
   bypasses a mismatched sub. Unverified emails are rejected.
-- Allowlist lookup is server-side only; raw emails never appear in GCS paths.
+- The allowlist admits identities only: entries are `{email}` and/or `{sub}`.
+  A legacy `namespace_slug` field is accepted only as a first-sign-in migration
+  hint for an existing namespace; it is never ownership or per-request scope.
+  Raw emails never appear in GCS paths.
+- Namespace ownership is authoritative in the private namespace directory
+  (`namespaces/directory.json` in `NAMESPACE_DIRECTORY_BUCKET`), keyed by Google
+  `sub` and unique by slug. The signed session cookie carries only `email`,
+  `sub`, and `csrf_token`; each protected request resolves the principal's
+  namespace from the directory, and `GET /api/session` returns
+  `authenticated: false` (clearing the cookie) when the namespace record is gone.
 - Server-side transport wrapper uses the Python standard library with an
   explicit 5 second default timeout and returns status/data/case-insensitive
   headers; network, timeout, and HTTP errors map to `GisServiceUnavailable`.
@@ -87,6 +96,19 @@ failure behavior, security headers, and drift/warning signals.
 - `GisServiceUnavailable` (network/timeout/JWKS/HTTP failure) → API `503`
   `google_service_unavailable`; UI message: “Google sign-in is temporarily
   unavailable. Please try again.”
+- Admitted principal with no namespace → sign-in returns
+  `{"authenticated": false, "onboarding_required": true}` with no cookie and no
+  marker. The frontend asks for a slug and resubmits the same GIS credential
+  plus `namespace_slug`; success creates the namespace directory record, then
+  the marker, then issues the session cookie.
+- Invalid slug → `400 invalid_namespace`; slug already used →
+  `409 namespace_taken`; directory owner conflict → `409 namespace_conflict`;
+  attempting a second namespace for the same principal → `400
+  namespace_already_set`; marker failure rolls back a newly created directory
+  record.
+- Legacy allowlist `namespace_slug` entries claim that existing namespace
+  automatically on first sign-in (no picker). All existing markers are
+  validated non-destructively as before.
 - Onboarding marker malformed/unsupported → API `500` `namespace_invalid`; no
   session cookie is issued. Storage failures → API `503` `onboarding_failed`;
   no session cookie is issued.

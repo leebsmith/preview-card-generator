@@ -90,7 +90,7 @@ Flag as follow-up patch triggers; do not edit `src/` during this manual run. **N
 - [ ] Attempt an unsafe mutation in tab 2 → `401` with cleared cookie.
 - [ ] `POST https://app.ograph.blog/api/auth/signout` still returns `204`.
 - [ ] `gcloud storage ls gs://ograph.blog/<disposable-namespace>/` is empty and marker is removed.
-- [ ] Subsequent sign-in recreates a fresh empty namespace (`_namespace.json` only).
+- [ ] Subsequent sign-in prompts for a fresh namespace slug and creates only `_namespace.json` for that slug.
 
 ## 6. Cleanup and sign-off
 

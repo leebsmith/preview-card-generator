@@ -158,6 +158,7 @@ def test_account_delete_full_teardown_purge_cookie_and_prefix_isolation() -> Non
         "warnings": [],
     }
     _assert_cookie_cleared(response)
+    assert app.state.namespace_directory.get_by_owner("sub-alice") is None
     assert storage.list("alice/") == []
     assert storage.list("alice-2/") != []
     assert storage.head("alice-2/_namespace.json") is not None

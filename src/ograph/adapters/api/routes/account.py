@@ -26,6 +26,7 @@ from ograph.adapters.gcs import (
     StorageError,
     execute_account_deletion_plan,
 )
+from ograph.adapters.namespace_directory import NamespaceDirectoryStorageError
 from ograph.domain.account import (
     AccountDeletionError,
     plan_account_deletion,
@@ -94,6 +95,11 @@ def delete_account(
         outcome = execute_account_deletion_plan(storage, plan, purge=purge)
     except AccountDeletionError as exc:
         raise ApiError(500, exc.code, exc.message) from exc
+    directory = request.app.state.namespace_directory
+    try:
+        directory.delete_by_owner(session.sub)
+    except NamespaceDirectoryStorageError as exc:
+        raise ApiError(500, "account_deletion_failed", ACCOUNT_DELETION_FAILED_MESSAGE) from exc
     clear_session_cookie(response, settings)
     return AccountDeleteResponse(
         deleted=DeletedAccountSummary(
